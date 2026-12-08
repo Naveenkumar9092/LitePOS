@@ -4,6 +4,7 @@ class RouteNames {
   
   // Dashboards
   static const String sadminDashboard = "/sadmin/dashboard";
+  static const String sadminMonitoring = "/sadmin/monitoring";
   static const String adminDashboard = "/admin/dashboard";
   static const String cashierDashboard = "/cashier/dashboard";
 

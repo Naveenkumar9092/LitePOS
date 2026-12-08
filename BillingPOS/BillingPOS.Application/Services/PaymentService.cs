@@ -1,5 +1,6 @@
 using BillingPOS.Application.DTOs;
 using BillingPOS.Application.Interfaces;
+using BillingPOS.Domain.Constants;
 using BillingPOS.Domain.Entities;
 using BillingPOS.Domain.Enums;
 using BillingPOS.Domain.Interfaces;
@@ -75,7 +76,7 @@ public class PaymentService : IPaymentService
                 .Include(i => i.Customer)
                 .FirstOrDefaultAsync(i => i.Id == dto.InvoiceId, cancellationToken);
 
-            if (invoice == null)
+            if (invoice == null || !HasInvoiceTenantAccess(invoice))
             {
                 return ApiResponse<PaymentTransactionDto>.FailureResult("Invoice not found.");
             }
@@ -158,7 +159,7 @@ public class PaymentService : IPaymentService
                 .Include(i => i.Customer)
                 .FirstOrDefaultAsync(i => i.Id == dto.InvoiceId, cancellationToken);
 
-            if (invoice == null)
+            if (invoice == null || !HasInvoiceTenantAccess(invoice))
             {
                 return ApiResponse<List<PaymentTransactionDto>>.FailureResult("Invoice not found.");
             }
@@ -244,7 +245,7 @@ public class PaymentService : IPaymentService
                 .Include(i => i.Customer)
                 .FirstOrDefaultAsync(i => i.Id == dto.InvoiceId, cancellationToken);
 
-            if (invoice == null)
+            if (invoice == null || !HasInvoiceTenantAccess(invoice))
             {
                 return ApiResponse<PaymentTransactionDto>.FailureResult("Invoice not found.");
             }
@@ -330,6 +331,15 @@ public class PaymentService : IPaymentService
                 .ThenInclude(i => i.Customer)
                 .AsNoTracking();
 
+            if (_currentUserService.Role != RoleConstants.SAdmin && _currentUserService.CompanyId.HasValue)
+            {
+                query = query.Where(p => p.Invoice.CompanyId == _currentUserService.CompanyId.Value);
+            }
+            if (_currentUserService.Role == RoleConstants.Cashier && _currentUserService.ShopId.HasValue)
+            {
+                query = query.Where(p => p.Invoice.ShopId == _currentUserService.ShopId.Value);
+            }
+
             if (filter.InvoiceId.HasValue)
             {
                 query = query.Where(p => p.InvoiceId == filter.InvoiceId.Value);
@@ -402,7 +412,7 @@ public class PaymentService : IPaymentService
                 .ThenInclude(i => i.Customer)
                 .FirstOrDefaultAsync(p => p.Id == id, cancellationToken);
 
-            if (payment == null)
+            if (payment == null || payment.Invoice == null || !HasInvoiceTenantAccess(payment.Invoice))
             {
                 return ApiResponse<PaymentTransactionDto>.FailureResult("Payment not found.");
             }
@@ -424,9 +434,20 @@ public class PaymentService : IPaymentService
             var targetDate = (date?.Date ?? _dateTimeService.UtcNow.Date);
             var nextDate = targetDate.AddDays(1);
 
-            var payments = await _paymentRepository.Query()
-                .Where(p => p.CreatedAtUtc >= targetDate && p.CreatedAtUtc < nextDate)
-                .ToListAsync(cancellationToken);
+            var paymentsQuery = _paymentRepository.Query()
+                .Include(p => p.Invoice)
+                .Where(p => p.CreatedAtUtc >= targetDate && p.CreatedAtUtc < nextDate);
+
+            if (_currentUserService.Role != RoleConstants.SAdmin && _currentUserService.CompanyId.HasValue)
+            {
+                paymentsQuery = paymentsQuery.Where(p => p.Invoice.CompanyId == _currentUserService.CompanyId.Value);
+            }
+            if (_currentUserService.Role == RoleConstants.Cashier && _currentUserService.ShopId.HasValue)
+            {
+                paymentsQuery = paymentsQuery.Where(p => p.Invoice.ShopId == _currentUserService.ShopId.Value);
+            }
+
+            var payments = await paymentsQuery.ToListAsync(cancellationToken);
 
             var cashCollected = payments.Where(p => p.PaymentMode == PaymentMode.Cash && p.Amount > 0).Sum(p => p.Amount);
             var upiCollected = payments.Where(p => p.PaymentMode == PaymentMode.UPI && p.Amount > 0).Sum(p => p.Amount);
@@ -575,6 +596,14 @@ public class PaymentService : IPaymentService
             _logger.LogError(ex, "Error closing cash register.");
             return ApiResponse<CashRegisterSessionDto>.FailureResult("An error occurred while closing the cash register.");
         }
+    }
+
+    private bool HasInvoiceTenantAccess(Invoice invoice)
+    {
+        if (_currentUserService.Role == RoleConstants.SAdmin) return true;
+        if (_currentUserService.CompanyId.HasValue && invoice.CompanyId != _currentUserService.CompanyId.Value) return false;
+        if (_currentUserService.Role == RoleConstants.Cashier && _currentUserService.ShopId.HasValue && invoice.ShopId != _currentUserService.ShopId.Value) return false;
+        return true;
     }
 
     private static PaymentTransactionDto MapToPaymentDto(Payment payment, Invoice invoice, Customer? customer = null)

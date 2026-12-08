@@ -1,6 +1,7 @@
 using BillingPOS.Application.Constants;
 using BillingPOS.Application.DTOs;
 using BillingPOS.Application.Interfaces;
+using BillingPOS.Domain.Constants;
 using BillingPOS.Domain.Entities;
 using BillingPOS.Domain.Interfaces;
 using FluentValidation;
@@ -77,6 +78,7 @@ public class AuthService : IAuthService
         var user = await _userRepository.Query()
             .AsNoTracking()
             .Include(u => u.Role)
+            .Include(u => u.Company)
             .Include(u => u.Shop)
             .FirstOrDefaultAsync(u => 
                 u.Username.ToLower() == normalizedInput.ToLower() || 
@@ -97,6 +99,26 @@ public class AuthService : IAuthService
             return ApiResponse<LoginResponseDto>.Fail(
                 "User account is deactivated.", 
                 ["Your account has been deactivated. Please contact your system administrator."]);
+        }
+
+        if (!string.Equals(user.Role?.Name, RoleConstants.SAdmin, StringComparison.OrdinalIgnoreCase))
+        {
+            if (user.Company != null && !user.Company.IsActive)
+            {
+                await LogLoginAttemptAsync(user.Id, normalizedInput, false, ipAddress, userAgent, request.DeviceId, "Company is inactive", cancellationToken);
+                return ApiResponse<LoginResponseDto>.Fail(
+                    "Company account is deactivated.",
+                    ["Your company has been deactivated. Please contact platform support."]);
+            }
+
+            if (string.Equals(user.Role?.Name, RoleConstants.Cashier, StringComparison.OrdinalIgnoreCase) &&
+                (!user.ShopId.HasValue || user.Shop == null || !user.Shop.IsActive))
+            {
+                await LogLoginAttemptAsync(user.Id, normalizedInput, false, ipAddress, userAgent, request.DeviceId, "Assigned branch is inactive or unassigned", cancellationToken);
+                return ApiResponse<LoginResponseDto>.Fail(
+                    "Assigned branch is inactive.",
+                    ["Your assigned branch is inactive or unassigned. Please contact your company administrator."]);
+            }
         }
 
         // Load permissions (instantly from compile-time AppPermissions or memory cache)
@@ -170,6 +192,8 @@ public class AuthService : IAuthService
             .Include(rt => rt.User)
             .ThenInclude(u => u.Role)
             .Include(rt => rt.User)
+            .ThenInclude(u => u.Company)
+            .Include(rt => rt.User)
             .ThenInclude(u => u.Shop)
             .FirstOrDefaultAsync(rt => rt.Token == request.RefreshToken, cancellationToken);
 
@@ -182,6 +206,19 @@ public class AuthService : IAuthService
         if (!user.IsActive)
         {
             return ApiResponse<LoginResponseDto>.Fail("User account is inactive.");
+        }
+
+        if (!string.Equals(user.Role?.Name, RoleConstants.SAdmin, StringComparison.OrdinalIgnoreCase))
+        {
+            if (user.Company != null && !user.Company.IsActive)
+            {
+                return ApiResponse<LoginResponseDto>.Fail("Company account is inactive.");
+            }
+            if (string.Equals(user.Role?.Name, RoleConstants.Cashier, StringComparison.OrdinalIgnoreCase) &&
+                (!user.ShopId.HasValue || user.Shop == null || !user.Shop.IsActive))
+            {
+                return ApiResponse<LoginResponseDto>.Fail("Assigned branch is inactive or unassigned.");
+            }
         }
 
         // Revoke current token and generate new one (rotation)

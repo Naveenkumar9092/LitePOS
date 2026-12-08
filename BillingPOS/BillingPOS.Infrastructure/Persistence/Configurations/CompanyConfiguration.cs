@@ -49,10 +49,16 @@ public class CompanyConfiguration : IEntityTypeConfiguration<Company>
         builder.Property(c => c.UpdatedBy)
             .HasMaxLength(100);
 
-        // One-to-one relationship between Company and Shop
-        builder.HasOne(c => c.Shop)
+        // Many-to-one relationship between Application and Company
+        builder.HasOne(c => c.Application)
+            .WithMany(a => a.Companies)
+            .HasForeignKey(c => c.AppId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        // One-to-many relationship between Company and Shops (Branches)
+        builder.HasMany(c => c.Shops)
             .WithOne(s => s.Company)
-            .HasForeignKey<Shop>(s => s.CompanyId)
+            .HasForeignKey(s => s.CompanyId)
             .OnDelete(DeleteBehavior.Cascade);
     }
 }

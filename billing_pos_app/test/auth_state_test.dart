@@ -169,6 +169,24 @@ void main() {
       expect(notifier.state.isAuthenticated, false);
       expect(notifier.state.errorMessage, contains("Super Administrator requires an active internet connection to log in"));
     });
+
+    test("logout immediately clears isAuthenticated and user before async cleanup finishes", () async {
+      final repo = _FakeAuthRepository(online: true);
+      final notifier = AuthNotifier(repo);
+
+      await notifier.login("admin", "ValidPass123!");
+      expect(notifier.state.isAuthenticated, true);
+      expect(notifier.state.user, isNotNull);
+
+      final logoutFuture = notifier.logout();
+      // Immediately after calling logout(), state must already be unauthenticated
+      expect(notifier.state.isAuthenticated, false);
+      expect(notifier.state.user, isNull);
+
+      await logoutFuture;
+      expect(notifier.state.isAuthenticated, false);
+      expect(notifier.state.user, isNull);
+    });
   });
 }
 
@@ -185,6 +203,11 @@ class _FakeAuthRepository extends Fake implements AuthRepository {
 
   @override
   Future<UserModel?> getCachedUser() async => cachedUser;
+
+  @override
+  Future<void> logout() async {
+    await Future.delayed(const Duration(milliseconds: 20));
+  }
 
   @override
   Future<bool> isOnline() async => online;

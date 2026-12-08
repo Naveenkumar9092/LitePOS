@@ -5,6 +5,7 @@ import "../../../core/database/app_database.dart";
 import "../../../core/database/database_tables.dart";
 import "../../../core/network/dio_client.dart";
 import "../models/dashboard_models.dart";
+import "../models/sadmin_monitoring_models.dart";
 
 class DashboardRepository {
   final DioClient _dioClient;
@@ -27,6 +28,44 @@ class DashboardRepository {
       }
       throw Exception("Super Administrator requires an active internet connection. Please connect to the internet.");
     }
+  }
+
+  Future<SAdminPlatformMonitoringOverview?> getSAdminMonitoringOverview() async {
+    try {
+      final response = await _dioClient.get(ApiEndpoints.sadminMonitoringOverview).timeout(const Duration(seconds: 15));
+      if (response.success && response.data != null) {
+        return SAdminPlatformMonitoringOverview.fromJson(response.data as Map<String, dynamic>);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<List<LoginHistoryItem>> getSAdminLoginHistory({int limit = 25}) async {
+    try {
+      final response = await _dioClient
+          .get(ApiEndpoints.sadminMonitoringLoginHistory, queryParameters: {"limit": limit})
+          .timeout(const Duration(seconds: 15));
+      if (response.success && response.data != null && response.data is List) {
+        return (response.data as List<dynamic>)
+            .map((e) => LoginHistoryItem.fromJson(e as Map<String, dynamic>))
+            .toList();
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<List<PlatformAuditLogItem>> getSAdminAuditLogs({int limit = 25}) async {
+    try {
+      final response = await _dioClient
+          .get(ApiEndpoints.sadminMonitoringAuditLogs, queryParameters: {"limit": limit})
+          .timeout(const Duration(seconds: 15));
+      if (response.success && response.data != null && response.data is List) {
+        return (response.data as List<dynamic>)
+            .map((e) => PlatformAuditLogItem.fromJson(e as Map<String, dynamic>))
+            .toList();
+      }
+    } catch (_) {}
+    return const [];
   }
 
   Future<AdminDashboardModel> getAdminDashboard({DateTime? date}) async {

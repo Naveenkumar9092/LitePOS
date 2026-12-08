@@ -13,6 +13,9 @@ public static class DependencyInjection
         services.AddValidatorsFromAssembly(typeof(DependencyInjection).Assembly);
         services.AddScoped<IHealthCheckService, HealthCheckService>();
         services.AddScoped<ICompanyService, CompanyService>();
+        services.AddScoped<IBranchService, BranchService>();
+        services.AddSingleton<IApiTelemetryTracker, ApiTelemetryTracker>();
+        services.AddScoped<ISAdminMonitoringService, SAdminMonitoringService>();
         services.AddSingleton<IPasswordHasher, PasswordHasher>();
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<IUserService, UserService>();

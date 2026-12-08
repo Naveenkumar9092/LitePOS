@@ -1,5 +1,6 @@
 using BillingPOS.Application.DTOs;
 using BillingPOS.Application.Interfaces;
+using BillingPOS.Domain.Constants;
 using BillingPOS.Domain.Enums;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -8,7 +9,7 @@ namespace BillingPOS.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/billing")]
-[Authorize]
+[Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Cashier}")]
 public class BillingController : ControllerBase
 {
     private readonly IBillingService _billingService;

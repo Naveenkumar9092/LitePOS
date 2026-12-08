@@ -1,5 +1,6 @@
 using BillingPOS.Application.DTOs;
 using BillingPOS.Application.Interfaces;
+using BillingPOS.Domain.Constants;
 using BillingPOS.Domain.Entities;
 using BillingPOS.Domain.Enums;
 using BillingPOS.Domain.Interfaces;
@@ -140,11 +141,17 @@ public class OrderService : IOrderService
             var grandTotal = Math.Round(taxableAmount + totalTax, 2);
 
             var cashierUsername = _currentUserService.Username ?? "Cashier";
+            var appId = _currentUserService.AppId ?? 1;
+            var companyId = _currentUserService.CompanyId ?? 1;
+            var shopId = _currentUserService.ShopId ?? 1;
 
             var order = new Order
             {
                 OrderGuid = Guid.NewGuid(),
                 OrderNumber = orderNumber,
+                AppId = appId,
+                CompanyId = companyId,
+                ShopId = shopId,
                 CustomerId = customer?.Id,
                 OrderType = dto.OrderType,
                 OrderStatus = OrderStatus.New,
@@ -183,6 +190,8 @@ public class OrderService : IOrderService
                 .Include(o => o.Details)
                 .Include(o => o.Invoice)
                 .AsNoTracking();
+
+            query = ApplyOrderTenantFilter(query);
 
             if (filter.Status.HasValue)
             {
@@ -253,7 +262,7 @@ public class OrderService : IOrderService
                 .Include(o => o.Invoice)
                 .FirstOrDefaultAsync(o => o.Id == id, cancellationToken);
 
-            if (order == null)
+            if (order == null || !HasOrderTenantAccess(order))
             {
                 return ApiResponse<OrderDto>.FailureResult("Order not found.");
             }
@@ -285,7 +294,7 @@ public class OrderService : IOrderService
                 .Include(o => o.Invoice)
                 .FirstOrDefaultAsync(o => o.Id == id, cancellationToken);
 
-            if (order == null)
+            if (order == null || !HasOrderTenantAccess(order))
             {
                 return ApiResponse<OrderDto>.FailureResult("Order not found.");
             }
@@ -360,7 +369,7 @@ public class OrderService : IOrderService
                 .Include(o => o.Invoice)
                 .FirstOrDefaultAsync(o => o.Id == id, cancellationToken);
 
-            if (order == null)
+            if (order == null || !HasOrderTenantAccess(order))
             {
                 return ApiResponse<OrderDto>.FailureResult("Order not found.");
             }
@@ -406,6 +415,8 @@ public class OrderService : IOrderService
                 .Include(o => o.Invoice)
                 .Where(o => o.OrderStatus == OrderStatus.Completed || o.OrderStatus == OrderStatus.Cancelled)
                 .AsNoTracking();
+
+            query = ApplyOrderTenantFilter(query);
 
             if (filter.Status.HasValue)
             {
@@ -464,6 +475,27 @@ public class OrderService : IOrderService
             _logger.LogError(ex, "Error retrieving order history.");
             return ApiResponse<PagedOrdersResultDto>.FailureResult("An error occurred while retrieving order history.");
         }
+    }
+
+    private IQueryable<Order> ApplyOrderTenantFilter(IQueryable<Order> query)
+    {
+        if (_currentUserService.Role != RoleConstants.SAdmin && _currentUserService.CompanyId.HasValue)
+        {
+            query = query.Where(o => o.CompanyId == _currentUserService.CompanyId.Value);
+        }
+        if (_currentUserService.Role == RoleConstants.Cashier && _currentUserService.ShopId.HasValue)
+        {
+            query = query.Where(o => o.ShopId == _currentUserService.ShopId.Value);
+        }
+        return query;
+    }
+
+    private bool HasOrderTenantAccess(Order order)
+    {
+        if (_currentUserService.Role == RoleConstants.SAdmin) return true;
+        if (_currentUserService.CompanyId.HasValue && order.CompanyId != _currentUserService.CompanyId.Value) return false;
+        if (_currentUserService.Role == RoleConstants.Cashier && _currentUserService.ShopId.HasValue && order.ShopId != _currentUserService.ShopId.Value) return false;
+        return true;
     }
 
     private static OrderDto MapToOrderDto(Order order, Customer? customer = null, Invoice? invoice = null)

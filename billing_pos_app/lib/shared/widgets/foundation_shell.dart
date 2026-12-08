@@ -47,14 +47,13 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
       if (location.startsWith("/payments")) return 3;
       if (location.startsWith("/customers")) return 4;
       if (location.startsWith("/reports")) return 5;
-      if (location.startsWith("/sync")) return 6;
       return 0;
     }
 
     if (isSAdmin) {
+      if (location.startsWith("/sadmin/monitoring")) return 1;
       if (location.startsWith("/sadmin")) return 0;
-      if (location.startsWith("/users")) return 1;
-      if (location.startsWith("/reports")) return 2;
+      if (location.startsWith("/users")) return 2;
       if (location.startsWith("/sync")) return 3;
       if (location.startsWith("/hardware")) return 4;
       if (location.startsWith("/notifications")) return 5;
@@ -72,10 +71,9 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
     if (location.startsWith("/gst-settings")) return 6;
     if (location.startsWith("/customers")) return 7;
     if (location.startsWith("/reports")) return 8;
-    if (location.startsWith("/sync")) return 9;
-    if (location.startsWith("/hardware")) return 10;
-    if (location.startsWith("/notifications")) return 11;
-    if (location.startsWith("/company")) return 12;
+    if (location.startsWith("/hardware")) return 9;
+    if (location.startsWith("/notifications")) return 10;
+    if (location.startsWith("/company")) return 11;
     return 0;
   }
 
@@ -100,9 +98,6 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
         case 5:
           context.go(RouteNames.reports);
           break;
-        case 6:
-          context.go(RouteNames.sync);
-          break;
       }
       return;
     }
@@ -113,10 +108,10 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
           context.go(RouteNames.sadminDashboard);
           break;
         case 1:
-          context.go(RouteNames.users);
+          context.go(RouteNames.sadminMonitoring);
           break;
         case 2:
-          context.go(RouteNames.reports);
+          context.go(RouteNames.users);
           break;
         case 3:
           context.go(RouteNames.sync);
@@ -160,15 +155,12 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
         context.go(RouteNames.reports);
         break;
       case 9:
-        context.go(RouteNames.sync);
-        break;
-      case 10:
         context.go(RouteNames.hardware);
         break;
-      case 11:
+      case 10:
         context.go(RouteNames.notifications);
         break;
-      case 12:
+      case 11:
         context.go(RouteNames.companyProfile);
         break;
     }
@@ -182,14 +174,14 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
         selectedIcon: Icons.shield_rounded,
       ),
       _NavItem(
-        label: "User & Role Management",
-        icon: Icons.admin_panel_settings_outlined,
-        selectedIcon: Icons.admin_panel_settings_rounded,
+        label: "Platform Monitoring",
+        icon: Icons.monitor_heart_outlined,
+        selectedIcon: Icons.monitor_heart_rounded,
       ),
       _NavItem(
-        label: "System Reports",
-        icon: Icons.bar_chart_outlined,
-        selectedIcon: Icons.bar_chart_rounded,
+        label: "Companies & Admins",
+        icon: Icons.admin_panel_settings_outlined,
+        selectedIcon: Icons.admin_panel_settings_rounded,
       ),
       _NavItem(
         label: "Cloud Sync",
@@ -258,11 +250,6 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
         selectedIcon: Icons.bar_chart_rounded,
       ),
       _NavItem(
-        label: "Cloud Sync",
-        icon: Icons.sync_outlined,
-        selectedIcon: Icons.sync_rounded,
-      ),
-      _NavItem(
         label: "Hardware",
         icon: Icons.print_outlined,
         selectedIcon: Icons.print_rounded,
@@ -313,11 +300,6 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
         icon: Icons.bar_chart_outlined,
         selectedIcon: Icons.bar_chart_rounded,
       ),
-      _NavItem(
-        label: "Cloud Sync",
-        icon: Icons.sync_outlined,
-        selectedIcon: Icons.sync_rounded,
-      ),
     ];
   }
 
@@ -326,10 +308,10 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
     if (isBottomSheet && Navigator.canPop(ctx)) {
       Navigator.of(ctx).pop();
     }
-    if (context.mounted) {
+    await ref.read(authNotifierProvider.notifier).logout();
+    if (mounted) {
       context.go(RouteNames.login);
     }
-    await ref.read(authNotifierProvider.notifier).logout();
   }
 
   @override
@@ -858,7 +840,7 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
                         overflow: TextOverflow.ellipsis,
                       ),
                       Text(
-                        user?.roleName ?? "Cashier",
+                        user?.roleName ?? "Signed Out",
                         style: GoogleFonts.dmSans(
                           fontSize: 10,
                           fontWeight: FontWeight.w700,

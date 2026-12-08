@@ -53,7 +53,7 @@ public class CategoriesController : ControllerBase
     /// Creates a new category.
     /// </summary>
     [HttpPost]
-    [Authorize(Roles = $"{RoleConstants.SAdmin},{RoleConstants.Admin}")]
+    [Authorize(Roles = RoleConstants.Admin)]
     [ProducesResponseType(typeof(ApiResponse<CategoryDto>), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CreateCategory([FromBody] CreateCategoryDto dto, CancellationToken cancellationToken)
@@ -70,7 +70,7 @@ public class CategoriesController : ControllerBase
     /// Updates an existing category.
     /// </summary>
     [HttpPut("{id:long}")]
-    [Authorize(Roles = $"{RoleConstants.SAdmin},{RoleConstants.Admin}")]
+    [Authorize(Roles = RoleConstants.Admin)]
     [ProducesResponseType(typeof(ApiResponse<CategoryDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status404NotFound)]
@@ -92,7 +92,7 @@ public class CategoriesController : ControllerBase
     /// Updates a category's active/inactive status.
     /// </summary>
     [HttpPatch("{id:long}/status")]
-    [Authorize(Roles = $"{RoleConstants.SAdmin},{RoleConstants.Admin}")]
+    [Authorize(Roles = RoleConstants.Admin)]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status404NotFound)]
@@ -114,7 +114,7 @@ public class CategoriesController : ControllerBase
     /// Updates the display order of multiple categories in batch.
     /// </summary>
     [HttpPut("sort-order")]
-    [Authorize(Roles = $"{RoleConstants.SAdmin},{RoleConstants.Admin}")]
+    [Authorize(Roles = RoleConstants.Admin)]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> UpdateSortOrder([FromBody] UpdateCategorySortOrderDto dto, CancellationToken cancellationToken)
@@ -131,7 +131,7 @@ public class CategoriesController : ControllerBase
     /// Deletes a category if no products are assigned to it.
     /// </summary>
     [HttpDelete("{id:long}")]
-    [Authorize(Roles = $"{RoleConstants.SAdmin},{RoleConstants.Admin}")]
+    [Authorize(Roles = RoleConstants.Admin)]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status404NotFound)]

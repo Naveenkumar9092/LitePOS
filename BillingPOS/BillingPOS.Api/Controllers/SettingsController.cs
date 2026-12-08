@@ -33,7 +33,7 @@ public class SettingsController : ControllerBase
     /// Updates application and store preferences.
     /// </summary>
     [HttpPut("preferences")]
-    [Authorize(Roles = "SAdmin,Admin")]
+    [Authorize(Roles = "Admin")]
     [ProducesResponseType(typeof(ApiResponse<ShopPreferenceDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> UpdatePreferences([FromBody] UpdateShopPreferenceDto dto, CancellationToken cancellationToken)
     {

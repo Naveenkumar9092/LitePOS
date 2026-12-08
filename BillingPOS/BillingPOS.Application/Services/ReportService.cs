@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using BillingPOS.Application.DTOs;
 using BillingPOS.Application.Interfaces;
+using BillingPOS.Domain.Constants;
 using BillingPOS.Domain.Entities;
 using BillingPOS.Domain.Enums;
 using BillingPOS.Domain.Interfaces;
@@ -17,6 +18,7 @@ public class ReportService : IReportService
     private readonly IRepository<Refund> _refundRepository;
     private readonly IRepository<Product> _productRepository;
     private readonly IRepository<Category> _categoryRepository;
+    private readonly ICurrentUserService? _currentUserService;
 
     public ReportService(
         IRepository<Invoice> invoiceRepository,
@@ -24,7 +26,8 @@ public class ReportService : IReportService
         IRepository<Payment> paymentRepository,
         IRepository<Refund> refundRepository,
         IRepository<Product> productRepository,
-        IRepository<Category> categoryRepository)
+        IRepository<Category> categoryRepository,
+        ICurrentUserService? currentUserService = null)
     {
         _invoiceRepository = invoiceRepository;
         _invoiceItemRepository = invoiceItemRepository;
@@ -32,6 +35,59 @@ public class ReportService : IReportService
         _refundRepository = refundRepository;
         _productRepository = productRepository;
         _categoryRepository = categoryRepository;
+        _currentUserService = currentUserService;
+    }
+
+    private IQueryable<Invoice> ScopedInvoices(ReportDateRangeFilterDto filter)
+    {
+        var query = _invoiceRepository.Query().AsNoTracking();
+        var role = _currentUserService?.Role;
+
+        if (role == RoleConstants.SAdmin)
+        {
+            if (filter.CompanyId.HasValue)
+                query = query.Where(i => i.CompanyId == filter.CompanyId.Value);
+            if (filter.ShopId.HasValue)
+                query = query.Where(i => i.ShopId == filter.ShopId.Value);
+        }
+        else
+        {
+            if (_currentUserService?.CompanyId.HasValue == true)
+                query = query.Where(i => i.CompanyId == _currentUserService.CompanyId.Value);
+
+            if (role == RoleConstants.Cashier && _currentUserService?.ShopId.HasValue == true)
+                query = query.Where(i => i.ShopId == _currentUserService.ShopId.Value);
+            else if (filter.ShopId.HasValue)
+                query = query.Where(i => i.ShopId == filter.ShopId.Value);
+        }
+
+        return query;
+    }
+
+    private IQueryable<Refund> ScopedRefunds(ReportDateRangeFilterDto filter)
+    {
+        var query = _refundRepository.Query().AsNoTracking();
+        var role = _currentUserService?.Role;
+
+        if (role == RoleConstants.SAdmin)
+        {
+            if (filter.CompanyId.HasValue)
+                query = query.Where(r => r.Invoice != null && r.Invoice.CompanyId == filter.CompanyId.Value);
+            if (filter.ShopId.HasValue)
+                query = query.Where(r => r.Invoice != null && r.Invoice.ShopId == filter.ShopId.Value);
+        }
+        else
+        {
+            if (_currentUserService?.CompanyId.HasValue == true)
+                query = query.Where(r => r.Invoice != null && r.Invoice.CompanyId == _currentUserService.CompanyId.Value);
+
+            if (role == RoleConstants.Cashier && _currentUserService?.ShopId.HasValue == true)
+                query = query.Where(r => r.Invoice != null && r.Invoice.ShopId == _currentUserService.ShopId.Value);
+            else if (filter.ShopId.HasValue)
+                query = query.Where(r => r.Invoice != null && r.Invoice.ShopId == filter.ShopId.Value);
+        }
+
+        return query;
     }
 
     private static (DateTime From, DateTime To) ResolveDateRange(ReportDateRangeFilterDto filter)
@@ -46,7 +102,7 @@ public class ReportService : IReportService
     {
         var (from, to) = ResolveDateRange(filter);
 
-        var query = _invoiceRepository.Query().AsNoTracking()
+        var query = ScopedInvoices(filter)
             .Where(i => i.InvoiceDateUtc >= from && i.InvoiceDateUtc <= to);
 
         if (filter.CashierId.HasValue)
@@ -67,7 +123,7 @@ public class ReportService : IReportService
         var totalTax = activeInvoices.Sum(i => i.TaxAmount);
         var grandTotalSales = activeInvoices.Sum(i => i.GrandTotal);
 
-        var refunds = await _refundRepository.Query().AsNoTracking()
+        var refunds = await ScopedRefunds(filter)
             .Where(r => r.CreatedAtUtc >= from && r.CreatedAtUtc <= to)
             .ToListAsync(cancellationToken);
 
@@ -111,7 +167,7 @@ public class ReportService : IReportService
     {
         var (from, to) = ResolveDateRange(filter);
 
-        var invoices = await _invoiceRepository.Query().AsNoTracking()
+        var invoices = await ScopedInvoices(filter)
             .Include(i => i.Payments)
             .Where(i => i.InvoiceDateUtc >= from && i.InvoiceDateUtc <= to && i.InvoiceStatus == InvoiceStatus.Active)
             .ToListAsync(cancellationToken);
@@ -142,7 +198,7 @@ public class ReportService : IReportService
     {
         var (from, to) = ResolveDateRange(filter);
 
-        var activeInvoiceQuery = _invoiceRepository.Query().AsNoTracking()
+        var activeInvoiceQuery = ScopedInvoices(filter)
             .Where(i => i.InvoiceDateUtc >= from && i.InvoiceDateUtc <= to && i.InvoiceStatus == InvoiceStatus.Active);
 
         if (filter.CashierId.HasValue)
@@ -232,13 +288,13 @@ public class ReportService : IReportService
     {
         var (from, to) = ResolveDateRange(filter);
 
-        var invoices = await _invoiceRepository.Query().AsNoTracking()
+        var invoices = await ScopedInvoices(filter)
             .Include(i => i.Cashier)
             .Include(i => i.Payments)
             .Where(i => i.InvoiceDateUtc >= from && i.InvoiceDateUtc <= to && i.InvoiceStatus == InvoiceStatus.Active)
             .ToListAsync(cancellationToken);
 
-        var refunds = await _refundRepository.Query().AsNoTracking()
+        var refunds = await ScopedRefunds(filter)
             .Where(r => r.CreatedAtUtc >= from && r.CreatedAtUtc <= to)
             .ToListAsync(cancellationToken);
 
@@ -276,7 +332,7 @@ public class ReportService : IReportService
     {
         var (from, to) = ResolveDateRange(filter);
 
-        var activeInvoices = await _invoiceRepository.Query().AsNoTracking()
+        var activeInvoices = await ScopedInvoices(filter)
             .Where(i => i.InvoiceDateUtc >= from && i.InvoiceDateUtc <= to && i.InvoiceStatus == InvoiceStatus.Active)
             .Select(i => i.Id)
             .ToListAsync(cancellationToken);
@@ -355,7 +411,7 @@ public class ReportService : IReportService
     {
         var (from, to) = ResolveDateRange(filter);
 
-        var invoices = await _invoiceRepository.Query().AsNoTracking()
+        var invoices = await ScopedInvoices(filter)
             .Where(i => i.InvoiceDateUtc >= from && i.InvoiceDateUtc <= to && i.InvoiceStatus == InvoiceStatus.Active)
             .ToListAsync(cancellationToken);
 
@@ -380,7 +436,7 @@ public class ReportService : IReportService
     {
         var (from, to) = ResolveDateRange(filter);
 
-        var activeInvoices = await _invoiceRepository.Query().AsNoTracking()
+        var activeInvoices = await ScopedInvoices(filter)
             .Where(i => i.InvoiceDateUtc >= from && i.InvoiceDateUtc <= to && i.InvoiceStatus == InvoiceStatus.Active)
             .Select(i => i.Id)
             .ToListAsync(cancellationToken);
@@ -416,7 +472,7 @@ public class ReportService : IReportService
     {
         var (from, to) = ResolveDateRange(filter);
 
-        var invoices = await _invoiceRepository.Query().AsNoTracking()
+        var invoices = await ScopedInvoices(filter)
             .Include(i => i.Cashier)
             .Include(i => i.Customer)
             .Where(i => i.InvoiceDateUtc >= from && i.InvoiceDateUtc <= to)

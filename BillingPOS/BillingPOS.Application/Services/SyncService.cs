@@ -323,9 +323,9 @@ public class SyncService : ISyncService
         Company? company = null;
         if (companyId.HasValue && companyId.Value > 0)
         {
-            company = await _companyRepository.Query().Include(c => c.Shop).FirstOrDefaultAsync(c => c.Id == companyId.Value, cancellationToken);
+            company = await _companyRepository.Query().Include(c => c.Shops).FirstOrDefaultAsync(c => c.Id == companyId.Value, cancellationToken);
         }
-        company ??= await _companyRepository.Query().Include(c => c.Shop).FirstOrDefaultAsync(cancellationToken);
+        company ??= await _companyRepository.Query().Include(c => c.Shops).FirstOrDefaultAsync(cancellationToken);
         CompanyProfileDto? companyDto = null;
         if (company != null)
         {

@@ -1,5 +1,6 @@
 using BillingPOS.Application.DTOs;
 using BillingPOS.Application.Interfaces;
+using BillingPOS.Domain.Constants;
 using BillingPOS.Domain.Entities;
 using BillingPOS.Domain.Enums;
 using BillingPOS.Domain.Interfaces;
@@ -179,7 +180,9 @@ public class DashboardService : IDashboardService
             .Where(p => p.PaymentMode == PaymentMode.Card)
             .SumAsync(p => (decimal?)p.Amount, cancellationToken) ?? 0m;
 
-        var totalCustomers = await _customerRepository.CountAsync(c => c.IsActive, cancellationToken);
+        var totalCustomers = await _customerRepository.CountAsync(
+            c => c.IsActive && (!companyId.HasValue || c.CompanyId == companyId.Value),
+            cancellationToken);
 
         var completedOrders = await _orderRepository.CountAsync(
             o => (!companyId.HasValue || (o.Invoice != null && o.Invoice.CompanyId == companyId.Value)) && o.CreatedAtUtc >= targetDate && o.CreatedAtUtc < nextDay && o.OrderStatus == OrderStatus.Completed, 
@@ -286,11 +289,14 @@ public class DashboardService : IDashboardService
         DateTime? date = null, 
         CancellationToken cancellationToken = default)
     {
-        var targetCashierId = cashierId ?? _currentUserService.UserId ?? 0;
+        var targetCashierId = (_currentUserService.Role == RoleConstants.Cashier && _currentUserService.UserId.HasValue)
+            ? _currentUserService.UserId.Value
+            : (cashierId ?? _currentUserService.UserId ?? 0);
         var targetDate = (date ?? _dateTimeService.UtcNow).Date;
         var nextDay = targetDate.AddDays(1);
+        var shopId = _currentUserService.ShopId;
 
-        var cacheKey = $"cashier_dashboard_{targetCashierId}_{targetDate:yyyyMMdd}";
+        var cacheKey = $"cashier_dashboard_{targetCashierId}_{shopId ?? 0}_{targetDate:yyyyMMdd}";
         if (_memoryCache != null && _memoryCache.TryGetValue(cacheKey, out CashierDashboardDto? cachedDto) && cachedDto != null)
         {
             return ApiResponse<CashierDashboardDto>.Ok(cachedDto);
@@ -301,7 +307,11 @@ public class DashboardService : IDashboardService
 
         var cashierInvoicesQuery = _invoiceRepository.Query()
             .AsNoTracking()
-            .Where(i => i.CashierId == targetCashierId && i.InvoiceDateUtc >= targetDate && i.InvoiceDateUtc < nextDay && i.InvoiceStatus != InvoiceStatus.Cancelled);
+            .Where(i => i.CashierId == targetCashierId
+                        && (!shopId.HasValue || i.ShopId == shopId.Value)
+                        && i.InvoiceDateUtc >= targetDate
+                        && i.InvoiceDateUtc < nextDay
+                        && i.InvoiceStatus != InvoiceStatus.Cancelled);
 
         var todayInvoices = await cashierInvoicesQuery.CountAsync(cancellationToken);
         var todaySales = await cashierInvoicesQuery.SumAsync(i => (decimal?)i.GrandTotal, cancellationToken) ?? 0m;

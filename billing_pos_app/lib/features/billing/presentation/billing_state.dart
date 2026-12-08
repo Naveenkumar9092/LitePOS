@@ -77,6 +77,7 @@ class BillingNotifier extends StateNotifier<BillingState> {
     required double paidAmount,
     required int paymentMode,
     String? transactionReference,
+    List<SplitPaymentEntry>? splitPayments,
   }) async {
     if (cart.isEmpty) {
       state = state.copyWith(errorMessage: "Cart cannot be empty for checkout.");
@@ -93,6 +94,7 @@ class BillingNotifier extends StateNotifier<BillingState> {
         paidAmount: paidAmount,
         paymentMode: paymentMode,
         transactionReference: transactionReference,
+        splitPayments: splitPayments,
       );
 
       // Clear the cart on successful checkout

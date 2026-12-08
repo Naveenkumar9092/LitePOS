@@ -1,5 +1,6 @@
 using BillingPOS.Application.DTOs;
 using BillingPOS.Application.Interfaces;
+using BillingPOS.Domain.Constants;
 using BillingPOS.Domain.Enums;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -8,7 +9,7 @@ namespace BillingPOS.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/orders")]
-[Authorize]
+[Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Cashier}")]
 public class OrdersController : ControllerBase
 {
     private readonly IOrderService _orderService;
@@ -22,7 +23,6 @@ public class OrdersController : ControllerBase
     /// Creates a new order (Counter Sale or Takeaway).
     /// </summary>
     [HttpPost]
-    [Authorize(Roles = "SAdmin,Admin,Cashier")]
     [ProducesResponseType(typeof(ApiResponse<OrderDto>), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CreateOrder([FromBody] CreateOrderDto dto, CancellationToken cancellationToken)
@@ -40,7 +40,6 @@ public class OrdersController : ControllerBase
     /// Retrieves paginated orders with optional filters by status, type, dates, and search query.
     /// </summary>
     [HttpGet]
-    [Authorize(Roles = "SAdmin,Admin,Cashier")]
     [ProducesResponseType(typeof(ApiResponse<PagedOrdersResultDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetOrders(
         [FromQuery] OrderStatus? status,
@@ -71,7 +70,6 @@ public class OrdersController : ControllerBase
     /// Retrieves order history (completed and cancelled orders).
     /// </summary>
     [HttpGet("history")]
-    [Authorize(Roles = "SAdmin,Admin,Cashier")]
     [ProducesResponseType(typeof(ApiResponse<PagedOrdersResultDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetOrderHistory(
         [FromQuery] OrderStatus? status,
@@ -102,7 +100,6 @@ public class OrdersController : ControllerBase
     /// Retrieves details of a specific order by ID.
     /// </summary>
     [HttpGet("{id:long}")]
-    [Authorize(Roles = "SAdmin,Admin,Cashier")]
     [ProducesResponseType(typeof(ApiResponse<OrderDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetOrderById(long id, CancellationToken cancellationToken)
@@ -120,7 +117,6 @@ public class OrdersController : ControllerBase
     /// Updates an order's status (e.g. New -> Confirmed -> Preparing -> Ready -> Completed).
     /// </summary>
     [HttpPut("{id:long}/status")]
-    [Authorize(Roles = "SAdmin,Admin,Cashier")]
     [ProducesResponseType(typeof(ApiResponse<OrderDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status404NotFound)]
@@ -143,7 +139,6 @@ public class OrdersController : ControllerBase
     /// Cancels an order with a mandatory cancellation reason.
     /// </summary>
     [HttpPost("{id:long}/cancel")]
-    [Authorize(Roles = "SAdmin,Admin,Cashier")]
     [ProducesResponseType(typeof(ApiResponse<OrderDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status404NotFound)]

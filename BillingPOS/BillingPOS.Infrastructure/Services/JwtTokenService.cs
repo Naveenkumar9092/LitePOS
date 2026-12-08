@@ -40,6 +40,7 @@ public class JwtTokenService : IJwtTokenService
             new(ClaimTypes.Name, user.Username),
             new(ClaimTypes.Role, roleName),
             new("userId", user.Id.ToString()),
+            new("appId", user.AppId.ToString()),
             new("companyId", user.CompanyId.ToString()),
             new("shopId", user.ShopId?.ToString() ?? string.Empty),
             new("fullName", user.FullName)

@@ -2,6 +2,7 @@ namespace BillingPOS.Domain.Interfaces;
 
 public interface ICurrentUserService
 {
+    long? AppId { get; }
     long? UserId { get; }
     string? Username { get; }
     string? Role { get; }

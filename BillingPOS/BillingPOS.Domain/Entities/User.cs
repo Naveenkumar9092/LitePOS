@@ -2,6 +2,7 @@ namespace BillingPOS.Domain.Entities;
 
 public class User : AuditableEntity<long>
 {
+    public long AppId { get; set; } = 1;
     public long CompanyId { get; set; }
     public long? ShopId { get; set; }
     public string FullName { get; set; } = string.Empty;

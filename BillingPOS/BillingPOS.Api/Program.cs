@@ -153,6 +153,7 @@ try
     if (dbContext.Database.IsSqlServer() || dbContext.Database.IsSqlite() || dbContext.Database.IsNpgsql())
     {
         await dbContext.Database.EnsureCreatedAsync();
+        await DatabaseSeeder.EnsureHierarchySchemaAsync(dbContext);
         var shouldSeed = !app.Environment.IsProduction() || builder.Configuration.GetValue<bool>("SeedDatabaseOnStartup", true);
         if (shouldSeed)
         {

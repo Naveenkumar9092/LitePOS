@@ -20,7 +20,7 @@ public class ProductsController : BaseApiController
     }
 
     [HttpPost]
-    [Authorize(Roles = $"{RoleConstants.SAdmin},{RoleConstants.Admin}")]
+    [Authorize(Roles = RoleConstants.Admin)]
     [ProducesResponseType(typeof(ApiResponse<ProductDto>), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CreateProduct([FromBody] CreateProductDto dto, CancellationToken cancellationToken)
@@ -64,7 +64,7 @@ public class ProductsController : BaseApiController
     }
 
     [HttpPut("{id:long}")]
-    [Authorize(Roles = $"{RoleConstants.SAdmin},{RoleConstants.Admin}")]
+    [Authorize(Roles = RoleConstants.Admin)]
     [ProducesResponseType(typeof(ApiResponse<ProductDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> UpdateProduct(long id, [FromBody] UpdateProductDto dto, CancellationToken cancellationToken)
@@ -93,7 +93,7 @@ public class ProductsController : BaseApiController
     }
 
     [HttpPatch("{id:long}/status")]
-    [Authorize(Roles = $"{RoleConstants.SAdmin},{RoleConstants.Admin}")]
+    [Authorize(Roles = RoleConstants.Admin)]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> UpdateStatus(long id, [FromBody] UpdateProductStatusDto dto, CancellationToken cancellationToken)
@@ -108,7 +108,7 @@ public class ProductsController : BaseApiController
     }
 
     [HttpPost("{id:long}/image")]
-    [Authorize(Roles = $"{RoleConstants.SAdmin},{RoleConstants.Admin}")]
+    [Authorize(Roles = RoleConstants.Admin)]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> UpdateImage(long id, [FromBody] ProductImageUploadDto dto, CancellationToken cancellationToken)
@@ -123,7 +123,7 @@ public class ProductsController : BaseApiController
     }
 
     [HttpPost("{id:long}/image/upload")]
-    [Authorize(Roles = $"{RoleConstants.SAdmin},{RoleConstants.Admin}")]
+    [Authorize(Roles = RoleConstants.Admin)]
     [ProducesResponseType(typeof(ApiResponse<string>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> UploadProductImage(long id, IFormFile file, CancellationToken cancellationToken)
@@ -156,7 +156,7 @@ public class ProductsController : BaseApiController
     }
 
     [HttpPost("upload-image")]
-    [Authorize(Roles = $"{RoleConstants.SAdmin},{RoleConstants.Admin}")]
+    [Authorize(Roles = RoleConstants.Admin)]
     [ProducesResponseType(typeof(ApiResponse<string>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> UploadImageOnly(IFormFile file, CancellationToken cancellationToken)

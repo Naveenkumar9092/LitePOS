@@ -2,8 +2,10 @@ namespace BillingPOS.Domain.Entities;
 
 public class Shop : AuditableEntity<long>
 {
+    public long AppId { get; set; } = 1;
     public long CompanyId { get; set; }
     public string ShopName { get; set; } = string.Empty;
+    public bool IsDefault { get; set; } = true;
     public string AddressLine1 { get; set; } = string.Empty;
     public string? AddressLine2 { get; set; }
     public string City { get; set; } = string.Empty;

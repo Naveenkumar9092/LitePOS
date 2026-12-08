@@ -25,6 +25,7 @@ public class UserService : IUserService
     private readonly ICurrentUserService _currentUserService;
     private readonly IValidator<CreateUserDto> _createValidator;
     private readonly IValidator<UpdateUserDto> _updateValidator;
+    private readonly ISAdminMonitoringService? _monitoringService;
 
     public UserService(
         IRepository<User> userRepository,
@@ -38,7 +39,8 @@ public class UserService : IUserService
         IPasswordHasher passwordHasher,
         ICurrentUserService currentUserService,
         IValidator<CreateUserDto> createValidator,
-        IValidator<UpdateUserDto> updateValidator)
+        IValidator<UpdateUserDto> updateValidator,
+        ISAdminMonitoringService? monitoringService = null)
     {
         _userRepository = userRepository;
         _roleRepository = roleRepository;
@@ -52,6 +54,7 @@ public class UserService : IUserService
         _currentUserService = currentUserService;
         _createValidator = createValidator;
         _updateValidator = updateValidator;
+        _monitoringService = monitoringService;
     }
 
     public async Task<ApiResponse<UserDto>> CreateUserAsync(
@@ -81,6 +84,16 @@ public class UserService : IUserService
         if (role == null || !role.IsActive)
         {
             return ApiResponse<UserDto>.Fail("Specified role is invalid or inactive.");
+        }
+
+        if (_currentUserService.Role == RoleConstants.Cashier)
+        {
+            return ApiResponse<UserDto>.Fail("Cashiers are not authorized to create user accounts.");
+        }
+
+        if (_currentUserService.Role == RoleConstants.Admin && role.Name != RoleConstants.Cashier)
+        {
+            return ApiResponse<UserDto>.Fail("Company Administrators can only create Cashier accounts.");
         }
 
         // Multi-Tenant Company & Shop Assignment
@@ -174,8 +187,21 @@ public class UserService : IUserService
             }
         }
 
+        // Validate explicit ShopId belongs to targetCompanyId
+        if (targetShopId.HasValue)
+        {
+            var validShop = await _shopRepository.FirstOrDefaultAsync(
+                s => s.Id == targetShopId.Value && s.CompanyId == targetCompanyId && s.IsActive,
+                cancellationToken);
+            if (validShop == null)
+            {
+                return ApiResponse<UserDto>.Fail("Specified branch/shop does not belong to the target company.");
+            }
+        }
+
         var user = new User
         {
+            AppId = _currentUserService.AppId ?? 1,
             CompanyId = targetCompanyId,
             ShopId = targetShopId,
             FullName = request.FullName.Trim(),
@@ -190,6 +216,19 @@ public class UserService : IUserService
 
         await _userRepository.AddAsync(user, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        if (_monitoringService != null)
+        {
+            await _monitoringService.RecordAuditAsync(
+                "UserCreated",
+                "User",
+                user.Id.ToString(),
+                user.CompanyId,
+                user.ShopId,
+                null,
+                $"Username={user.Username}, Role={role.Name}, ShopId={user.ShopId}",
+                cancellationToken);
+        }
 
         // Fetch back with navigations
         var shopInfo = targetShopId.HasValue ? await _shopRepository.GetByIdAsync(targetShopId.Value, cancellationToken) : null;
@@ -288,7 +327,7 @@ public class UserService : IUserService
             .Include(u => u.Shop)
             .FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
 
-        if (user == null)
+        if (user == null || (_currentUserService.Role != RoleConstants.SAdmin && _currentUserService.CompanyId.HasValue && user.CompanyId != _currentUserService.CompanyId.Value))
         {
             return ApiResponse<UserDto>.Fail("User not found.");
         }
@@ -328,7 +367,7 @@ public class UserService : IUserService
             .Include(u => u.Shop)
             .FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
 
-        if (user == null)
+        if (user == null || (_currentUserService.Role != RoleConstants.SAdmin && _currentUserService.CompanyId.HasValue && user.CompanyId != _currentUserService.CompanyId.Value))
         {
             return ApiResponse<UserDto>.Fail("User not found.");
         }
@@ -339,6 +378,24 @@ public class UserService : IUserService
             return ApiResponse<UserDto>.Fail("Specified role is invalid.");
         }
 
+        if (_currentUserService.Role == RoleConstants.Admin &&
+            (user.Role.Name != RoleConstants.Cashier || role.Name != RoleConstants.Cashier))
+        {
+            return ApiResponse<UserDto>.Fail("Company Administrators can only manage Cashier accounts.");
+        }
+
+        if (request.ShopId.HasValue)
+        {
+            var shop = await _shopRepository.FirstOrDefaultAsync(
+                s => s.Id == request.ShopId.Value && s.CompanyId == user.CompanyId && s.IsActive,
+                cancellationToken);
+            if (shop == null)
+            {
+                return ApiResponse<UserDto>.Fail("Specified branch/shop does not belong to this user's company.");
+            }
+        }
+
+        var prevValues = $"RoleId={user.RoleId}, ShopId={user.ShopId}, FullName={user.FullName}";
         user.FullName = request.FullName.Trim();
         user.Email = request.Email?.Trim().ToLowerInvariant();
         user.MobileNumber = request.MobileNumber?.Trim();
@@ -351,6 +408,19 @@ public class UserService : IUserService
 
         _userRepository.Update(user);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        if (_monitoringService != null)
+        {
+            await _monitoringService.RecordAuditAsync(
+                "UserUpdated",
+                "User",
+                user.Id.ToString(),
+                user.CompanyId,
+                user.ShopId,
+                prevValues,
+                $"RoleId={user.RoleId}, ShopId={user.ShopId}, FullName={user.FullName}",
+                cancellationToken);
+        }
 
         var dto = new UserDto(
             user.Id,
@@ -380,7 +450,7 @@ public class UserService : IUserService
             .Include(u => u.Role)
             .FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
 
-        if (user == null)
+        if (user == null || (_currentUserService.Role != RoleConstants.SAdmin && _currentUserService.CompanyId.HasValue && user.CompanyId != _currentUserService.CompanyId.Value))
         {
             return ApiResponse<bool>.Fail("User not found.");
         }
@@ -398,11 +468,25 @@ public class UserService : IUserService
             }
         }
 
+        var prevActive = user.IsActive;
         user.IsActive = isActive;
         user.UpdatedAtUtc = DateTime.UtcNow;
 
         _userRepository.Update(user);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        if (_monitoringService != null)
+        {
+            await _monitoringService.RecordAuditAsync(
+                isActive ? "UserActivated" : "UserDeactivated",
+                "User",
+                user.Id.ToString(),
+                user.CompanyId,
+                user.ShopId,
+                $"IsActive={prevActive}",
+                $"IsActive={isActive}",
+                cancellationToken);
+        }
 
         return ApiResponse<bool>.Ok(true, $"User status set to {(isActive ? "Active" : "Inactive")}.");
     }

@@ -28,6 +28,9 @@ class ApiEndpoints {
 
   // Dashboard
   static const String dashboardSAdmin = "/dashboard/sadmin";
+  static const String sadminMonitoringOverview = "/sadmin/monitoring/overview";
+  static const String sadminMonitoringLoginHistory = "/sadmin/monitoring/login-history";
+  static const String sadminMonitoringAuditLogs = "/sadmin/monitoring/audit-logs";
   static const String dashboardAdmin = "/dashboard/admin";
   static const String dashboardCashier = "/dashboard/cashier";
   static const String salesSummary = "/dashboard/sales-summary";

@@ -117,6 +117,7 @@ class _PosBillingScreenState extends ConsumerState<PosBillingScreen> {
             paidAmount: result.paidAmount,
             paymentMode: result.paymentMode,
             transactionReference: result.transactionReference,
+            splitPayments: result.splitPayments,
           );
 
       if (invoice != null && mounted) {

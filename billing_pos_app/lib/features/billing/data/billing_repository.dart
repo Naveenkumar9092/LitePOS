@@ -25,6 +25,7 @@ class BillingRepository {
     double paidAmount = 0.0,
     int paymentMode = 1,
     String? transactionReference,
+    List<SplitPaymentEntry>? splitPayments,
   }) async {
     // 1. Instantly write to Local DB (0 UI wait time, POS is blazing fast)
     final localInvoice = await _createOfflineInvoice(
@@ -35,6 +36,7 @@ class BillingRepository {
       paidAmount: paidAmount,
       paymentMode: paymentMode,
       transactionReference: transactionReference,
+      splitPayments: splitPayments,
     );
 
     // 2. Dispatch non-blocking background sync when online
@@ -590,6 +592,7 @@ class BillingRepository {
     required double paidAmount,
     required int paymentMode,
     String? transactionReference,
+    List<SplitPaymentEntry>? splitPayments,
     bool isHeld = false,
   }) async {
     final db = await _db.database;
@@ -662,29 +665,46 @@ class BillingRepository {
     }
 
     final payments = <BillingPaymentModel>[];
-    if (paidAmount > 0 && !isHeld) {
-      final paymentGuid = const Uuid().v4();
-      final payMap = {
-        "PaymentGuid": paymentGuid,
-        "InvoiceId": invoiceId,
-        "PaymentModeId": paymentMode,
-        "PaymentModeName": paymentMode == 2 ? "UPI" : (paymentMode == 3 ? "Card" : "Cash"),
-        "Amount": paidAmount,
-        "TransactionReference": transactionReference,
-        "PaymentStatus": 2,
-        "CreatedAtUTC": now.toIso8601String(),
-      };
-      final payId = await db.insert(DatabaseTables.localPayment, payMap);
-      payments.add(BillingPaymentModel(
-        paymentId: payId,
-        paymentGuid: paymentGuid,
-        invoiceId: invoiceId,
-        paymentMode: paymentMode,
-        paymentModeName: paymentMode == 2 ? "UPI" : (paymentMode == 3 ? "Card" : "Cash"),
-        amount: paidAmount,
-        paymentStatus: 2,
-        createdAtUtc: now,
-      ));
+    if (!isHeld) {
+      final paymentLegs = (splitPayments != null && splitPayments.isNotEmpty)
+          ? splitPayments
+          : (paidAmount > 0
+              ? [
+                  SplitPaymentEntry(
+                    paymentMode: paymentMode,
+                    amount: paidAmount,
+                    transactionReference: transactionReference,
+                  ),
+                ]
+              : <SplitPaymentEntry>[]);
+
+      for (final leg in paymentLegs) {
+        if (leg.amount <= 0) continue;
+        final paymentGuid = const Uuid().v4();
+        final modeName = leg.paymentModeName;
+        final payMap = {
+          "PaymentGuid": paymentGuid,
+          "InvoiceId": invoiceId,
+          "PaymentModeId": leg.paymentMode,
+          "PaymentModeName": modeName,
+          "Amount": leg.amount,
+          "TransactionReference": leg.transactionReference,
+          "PaymentStatus": 2,
+          "CreatedAtUTC": now.toIso8601String(),
+        };
+        final payId = await db.insert(DatabaseTables.localPayment, payMap);
+        payments.add(BillingPaymentModel(
+          paymentId: payId,
+          paymentGuid: paymentGuid,
+          invoiceId: invoiceId,
+          paymentMode: leg.paymentMode,
+          paymentModeName: modeName,
+          amount: leg.amount,
+          transactionReference: leg.transactionReference,
+          paymentStatus: 2,
+          createdAtUtc: now,
+        ));
+      }
     }
 
     // Queue into local sync outbox for background push

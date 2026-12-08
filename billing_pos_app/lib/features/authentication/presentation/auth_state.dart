@@ -110,8 +110,9 @@ class AuthNotifier extends StateNotifier<AuthState> {
   }
 
   Future<void> logout() async {
-    await _repository.logout();
+    // Immediately clear auth state so any route/auto-login checks see unauthenticated
     state = const AuthState();
+    await _repository.logout();
   }
 
   Future<bool> changePassword(String currentPassword, String newPassword, String confirmPassword) async {

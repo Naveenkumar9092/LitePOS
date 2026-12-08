@@ -48,7 +48,7 @@ class AuthRepository {
           "deviceName": deviceName,
         },
         fromJson: (json) => AuthResponseModel.fromJson(json as Map<String, dynamic>),
-      ).timeout(const Duration(seconds: 10));
+      ).timeout(const Duration(seconds: 30));
 
       if (response.success && response.data != null) {
         final authData = response.data!;
@@ -84,6 +84,10 @@ class AuthRepository {
         rethrow;
       }
 
+      if (e is TimeoutException) {
+        throw Exception("Server is waking up or connection timed out. Please try signing in again.");
+      }
+
       // Network / Connectivity failure:
       if (isSAdminAttempt) {
         throw Exception("Super Administrator requires an active internet connection to log in.");
@@ -96,7 +100,7 @@ class AuthRepository {
   /// Checks whether the backend API is online and reachable
   Future<bool> isOnline() async {
     try {
-      final res = await _dioClient.get(ApiEndpoints.ping).timeout(const Duration(seconds: 8));
+      final res = await _dioClient.get(ApiEndpoints.ping).timeout(const Duration(seconds: 15));
       return res.success;
     } catch (_) {
       return false;

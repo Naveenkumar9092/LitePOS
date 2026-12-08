@@ -65,7 +65,7 @@ public class HardwareServiceTests : IDisposable
             LegalName = "Cafe Bliss Pvt Ltd",
             BusinessType = BusinessType.Cafe,
             GSTIN = "33AAAAA0000A1Z5",
-            Shop = new Shop { Id = 1, CompanyId = 1, ShopName = "Main Branch", AddressLine1 = "124 Anna Salai, Chennai", ContactNumber = "9876543210", IsActive = true }
+            Shops = new List<Shop> { new Shop { Id = 1, CompanyId = 1, ShopName = "Main Branch", AddressLine1 = "124 Anna Salai, Chennai", ContactNumber = "9876543210", IsActive = true } }
         };
 
         var gstConfig = new GstConfiguration

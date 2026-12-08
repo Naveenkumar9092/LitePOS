@@ -3,6 +3,7 @@ import "../../authentication/presentation/auth_state.dart";
 import "../../company/data/company_repository.dart";
 import "../data/dashboard_repository.dart";
 import "../models/dashboard_models.dart";
+import "../models/sadmin_monitoring_models.dart";
 
 final dashboardRepositoryProvider = Provider<DashboardRepository>((ref) {
   final dioClient = ref.watch(dioClientProvider);
@@ -20,6 +21,21 @@ final dashboardPeriodFilterProvider = StateProvider<String>((ref) => "today");
 final sadminDashboardProvider = FutureProvider.autoDispose<SAdminDashboardModel>((ref) async {
   final repo = ref.watch(dashboardRepositoryProvider);
   return repo.getSAdminDashboard();
+});
+
+final sadminMonitoringOverviewProvider = FutureProvider.autoDispose<SAdminPlatformMonitoringOverview?>((ref) async {
+  final repo = ref.watch(dashboardRepositoryProvider);
+  return repo.getSAdminMonitoringOverview();
+});
+
+final sadminLoginHistoryProvider = FutureProvider.autoDispose<List<LoginHistoryItem>>((ref) async {
+  final repo = ref.watch(dashboardRepositoryProvider);
+  return repo.getSAdminLoginHistory();
+});
+
+final sadminAuditLogsProvider = FutureProvider.autoDispose<List<PlatformAuditLogItem>>((ref) async {
+  final repo = ref.watch(dashboardRepositoryProvider);
+  return repo.getSAdminAuditLogs();
 });
 
 // Admin Dashboard Provider (Auto-refresh on screen entry or pull-to-refresh)
