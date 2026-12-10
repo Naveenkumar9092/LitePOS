@@ -1325,22 +1325,26 @@ class _PosBillingScreenState extends ConsumerState<PosBillingScreen> {
                             textBaseline: TextBaseline.alphabetic,
                             children: [
                               Text(
-                                CurrencyFormatter.formatINR(product.sellingPrice),
+                                CurrencyFormatter.formatINR(
+                                  product.sellingPrice * (1 + (product.taxPercentage / 100.0)),
+                                ),
                                 style: GoogleFonts.dmSans(
                                   fontWeight: FontWeight.w900,
                                   fontSize: 14.5,
                                   color: isAvailable ? AppColors.primaryDark : Colors.grey.shade500,
                                 ),
                               ),
-                              const SizedBox(width: 3),
-                              Text(
-                                "+5%",
-                                style: GoogleFonts.dmSans(
-                                  fontSize: 8.5,
-                                  color: AppColors.textSecondary,
-                                  fontWeight: FontWeight.w600,
+                              if (product.taxPercentage > 0) ...[
+                                const SizedBox(width: 3),
+                                Text(
+                                  "(+${product.taxPercentage == product.taxPercentage.roundToDouble() ? product.taxPercentage.toInt() : product.taxPercentage.toStringAsFixed(1)}%)",
+                                  style: GoogleFonts.dmSans(
+                                    fontSize: 8.5,
+                                    color: AppColors.textSecondary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
-                              ),
+                              ],
                             ],
                           ),
                           Container(
@@ -1568,7 +1572,7 @@ class _PosBillingScreenState extends ConsumerState<PosBillingScreen> {
                                     style: GoogleFonts.dmSans(fontWeight: FontWeight.w700, fontSize: 13),
                                   ),
                                   Text(
-                                    "${CurrencyFormatter.formatINR(item.unitPrice)} ea",
+                                    CurrencyFormatter.formatINR(item.unitPrice),
                                     style: GoogleFonts.dmSans(color: const Color(0xFF64748B), fontSize: 11, fontWeight: FontWeight.w500),
                                   ),
                                 ],
@@ -1699,7 +1703,7 @@ class _PosBillingScreenState extends ConsumerState<PosBillingScreen> {
                   ),
                 ),
                 _buildSummaryLine("Taxable Amount", CurrencyFormatter.formatINR(cart.taxableAmount)),
-                _buildSummaryLine("GST Tax (5%)", CurrencyFormatter.formatINR(cart.totalTax)),
+                _buildSummaryLine("GST Tax", CurrencyFormatter.formatINR(cart.totalTax)),
                 const Divider(height: 18, color: Color(0xFFCCE4E9)),
 
                 // GRAND TOTAL

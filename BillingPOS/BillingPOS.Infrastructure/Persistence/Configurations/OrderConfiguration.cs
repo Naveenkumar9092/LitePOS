@@ -16,8 +16,12 @@ public class OrderConfiguration : IEntityTypeConfiguration<Order>
             .IsRequired()
             .HasMaxLength(50);
 
-        builder.HasIndex(o => o.OrderNumber)
+        builder.HasIndex(o => new { o.CompanyId, o.ShopId, o.OrderNumber })
             .IsUnique();
+
+        builder.HasIndex(o => o.CompanyId);
+        builder.HasIndex(o => o.ShopId);
+        builder.HasIndex(o => o.OrderStatus);
 
         builder.Property(o => o.SubTotal)
             .HasPrecision(18, 2);

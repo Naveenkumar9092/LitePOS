@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using BillingPOS.Application.DTOs;
 using BillingPOS.Application.Interfaces;
+using BillingPOS.Domain.Constants;
 using BillingPOS.Domain.Entities;
 using BillingPOS.Domain.Enums;
 using BillingPOS.Domain.Interfaces;
@@ -19,9 +20,16 @@ public class HardwareService : IHardwareService
     private readonly IRepository<GstConfiguration> _gstConfigRepository;
     private readonly IUnitOfWork _unitOfWork;
     private readonly IDateTimeService _dateTimeService;
+    private readonly ICurrentUserService? _currentUserService;
     private readonly IValidator<CreatePrinterConfigurationDto> _createValidator;
     private readonly IValidator<UpdatePrinterConfigurationDto> _updateValidator;
     private readonly ILogger<HardwareService> _logger;
+
+    private bool IsSAdmin => string.Equals(_currentUserService?.Role, RoleConstants.SAdmin, StringComparison.OrdinalIgnoreCase);
+
+    private long? ResolveCompanyId() => (_currentUserService?.IsAuthenticated == true && !IsSAdmin) ? _currentUserService.CompanyId : null;
+
+    private long? ResolveShopId() => (_currentUserService?.IsAuthenticated == true && string.Equals(_currentUserService.Role, RoleConstants.Cashier, StringComparison.OrdinalIgnoreCase)) ? _currentUserService.ShopId : null;
 
     // ESC/POS Command Byte Constants
     private static readonly byte[] EscInit = { 0x1B, 0x40 }; // ESC @
@@ -45,7 +53,8 @@ public class HardwareService : IHardwareService
         IDateTimeService dateTimeService,
         IValidator<CreatePrinterConfigurationDto> createValidator,
         IValidator<UpdatePrinterConfigurationDto> updateValidator,
-        ILogger<HardwareService> logger)
+        ILogger<HardwareService> logger,
+        ICurrentUserService? currentUserService = null)
     {
         _printerRepository = printerRepository;
         _invoiceRepository = invoiceRepository;
@@ -56,12 +65,24 @@ public class HardwareService : IHardwareService
         _createValidator = createValidator;
         _updateValidator = updateValidator;
         _logger = logger;
+        _currentUserService = currentUserService;
     }
 
     public async Task<List<PrinterConfigurationDto>> GetPrintersAsync(CancellationToken cancellationToken = default)
     {
-        var printers = await _printerRepository.Query().AsNoTracking()
-            .Where(p => p.IsActive)
+        var query = _printerRepository.Query().AsNoTracking().Where(p => p.IsActive);
+        var companyId = ResolveCompanyId();
+        if (companyId.HasValue && companyId.Value > 0)
+        {
+            query = query.Where(p => p.CompanyId == companyId.Value);
+        }
+        var shopId = ResolveShopId();
+        if (shopId.HasValue && shopId.Value > 0)
+        {
+            query = query.Where(p => p.ShopId == shopId.Value);
+        }
+
+        var printers = await query
             .OrderByDescending(p => p.IsDefault)
             .ThenBy(p => p.PrinterName)
             .ToListAsync(cancellationToken);
@@ -72,22 +93,35 @@ public class HardwareService : IHardwareService
     public async Task<PrinterConfigurationDto?> GetPrinterByIdAsync(long id, CancellationToken cancellationToken = default)
     {
         var printer = await _printerRepository.GetByIdAsync(id, cancellationToken);
-        return printer != null && printer.IsActive ? MapToDto(printer) : null;
+        if (printer == null || !printer.IsActive) return null;
+        var companyId = ResolveCompanyId();
+        if (companyId.HasValue && companyId.Value > 0 && printer.CompanyId != companyId.Value) return null;
+        var shopId = ResolveShopId();
+        if (shopId.HasValue && shopId.Value > 0 && printer.ShopId != shopId.Value) return null;
+        return MapToDto(printer);
     }
 
     public async Task<PrinterConfigurationDto> GetDefaultPrinterAsync(CancellationToken cancellationToken = default)
     {
-        var printer = await _printerRepository.Query().AsNoTracking()
-            .FirstOrDefaultAsync(p => p.IsActive && p.IsDefault, cancellationToken);
+        var baseQuery = _printerRepository.Query().AsNoTracking().Where(p => p.IsActive);
+        var companyId = ResolveCompanyId();
+        if (companyId.HasValue && companyId.Value > 0)
+        {
+            baseQuery = baseQuery.Where(p => p.CompanyId == companyId.Value);
+        }
+        var shopId = ResolveShopId();
+        if (shopId.HasValue && shopId.Value > 0)
+        {
+            baseQuery = baseQuery.Where(p => p.ShopId == shopId.Value);
+        }
 
+        var printer = await baseQuery.FirstOrDefaultAsync(p => p.IsDefault, cancellationToken);
         if (printer != null)
         {
             return MapToDto(printer);
         }
 
-        var anyActive = await _printerRepository.Query().AsNoTracking()
-            .FirstOrDefaultAsync(p => p.IsActive, cancellationToken);
-
+        var anyActive = await baseQuery.FirstOrDefaultAsync(cancellationToken);
         if (anyActive != null)
         {
             return MapToDto(anyActive);
@@ -109,7 +143,7 @@ public class HardwareService : IHardwareService
             PrintLogo: false,
             PrintQrCode: true,
             PrintCopies: 1,
-            HeaderCustomText: "Welcome to Cafe Bliss",
+            HeaderCustomText: "Welcome",
             FooterCustomText: "Thank You! Visit Again",
             IsDefault: true,
             IsActive: true);
@@ -123,17 +157,20 @@ public class HardwareService : IHardwareService
             throw new ValidationException(validation.Errors);
         }
 
+        var companyId = ResolveCompanyId() ?? 1;
+        var shopId = _currentUserService?.ShopId ?? 1;
+
         if (dto.IsDefault)
         {
-            await ClearDefaultPrintersAsync(cancellationToken);
+            await ClearDefaultPrintersAsync(companyId, cancellationToken);
         }
 
         var cols = dto.CharacterColumns ?? (dto.PaperSize == PrinterPaperSize.Mm58 ? 32 : 48);
 
         var entity = new PrinterConfiguration
         {
-            CompanyId = 1,
-            ShopId = 1,
+            CompanyId = companyId,
+            ShopId = shopId,
             PrinterName = dto.PrinterName,
             ConnectionType = dto.ConnectionType,
             IpAddress = dto.IpAddress,
@@ -169,14 +206,15 @@ public class HardwareService : IHardwareService
         }
 
         var entity = await _printerRepository.GetByIdAsync(id, cancellationToken);
-        if (entity == null)
+        var companyId = ResolveCompanyId();
+        if (entity == null || (companyId.HasValue && companyId.Value > 0 && entity.CompanyId != companyId.Value))
         {
             throw new KeyNotFoundException($"Printer configuration with ID #{id} not found.");
         }
 
         if (dto.IsDefault && !entity.IsDefault)
         {
-            await ClearDefaultPrintersAsync(cancellationToken);
+            await ClearDefaultPrintersAsync(entity.CompanyId, cancellationToken);
         }
 
         var cols = dto.CharacterColumns ?? (dto.PaperSize == PrinterPaperSize.Mm58 ? 32 : 48);
@@ -209,7 +247,8 @@ public class HardwareService : IHardwareService
     public async Task<bool> DeletePrinterAsync(long id, CancellationToken cancellationToken = default)
     {
         var entity = await _printerRepository.GetByIdAsync(id, cancellationToken);
-        if (entity == null)
+        var companyId = ResolveCompanyId();
+        if (entity == null || (companyId.HasValue && companyId.Value > 0 && entity.CompanyId != companyId.Value))
             return false;
 
         entity.IsActive = false;
@@ -223,12 +262,13 @@ public class HardwareService : IHardwareService
     public async Task<PrinterConfigurationDto> SetDefaultPrinterAsync(long id, CancellationToken cancellationToken = default)
     {
         var target = await _printerRepository.GetByIdAsync(id, cancellationToken);
-        if (target == null)
+        var companyId = ResolveCompanyId();
+        if (target == null || (companyId.HasValue && companyId.Value > 0 && target.CompanyId != companyId.Value))
         {
             throw new KeyNotFoundException($"Printer configuration with ID #{id} not found.");
         }
 
-        await ClearDefaultPrintersAsync(cancellationToken);
+        await ClearDefaultPrintersAsync(target.CompanyId, cancellationToken);
 
         target.IsDefault = true;
         _printerRepository.Update(target);
@@ -334,14 +374,27 @@ public class HardwareService : IHardwareService
 
     public async Task<ReceiptPrintResultDto> GenerateInvoiceReceiptEscPosAsync(long invoiceId, long? printerId = null, CancellationToken cancellationToken = default)
     {
-        var invoice = await _invoiceRepository.Query().AsNoTracking()
+        var invoiceQuery = _invoiceRepository.Query().AsNoTracking()
             .Include(i => i.Items)
             .Include(i => i.Payments)
             .Include(i => i.Customer)
             .Include(i => i.Cashier)
             .Include(i => i.Shop)
             .Include(i => i.Company)
-            .FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken);
+            .Where(i => i.Id == invoiceId);
+
+        var companyId = ResolveCompanyId();
+        if (companyId.HasValue && companyId.Value > 0)
+        {
+            invoiceQuery = invoiceQuery.Where(i => i.CompanyId == companyId.Value);
+        }
+        var shopId = ResolveShopId();
+        if (shopId.HasValue && shopId.Value > 0)
+        {
+            invoiceQuery = invoiceQuery.Where(i => i.ShopId == shopId.Value);
+        }
+
+        var invoice = await invoiceQuery.FirstOrDefaultAsync(cancellationToken);
 
         if (invoice == null)
         {
@@ -352,7 +405,8 @@ public class HardwareService : IHardwareService
             ? await GetPrinterByIdAsync(printerId.Value, cancellationToken) ?? await GetDefaultPrinterAsync(cancellationToken)
             : await GetDefaultPrinterAsync(cancellationToken);
 
-        var gstConfig = await _gstConfigRepository.Query().AsNoTracking().FirstOrDefaultAsync(cancellationToken);
+        var gstConfig = await _gstConfigRepository.Query().AsNoTracking()
+            .FirstOrDefaultAsync(g => g.CompanyId == invoice.CompanyId && !g.IsDeleted, cancellationToken);
 
         var width = printer.CharacterColumns > 0 ? printer.CharacterColumns : (printer.PaperSize == PrinterPaperSize.Mm58 ? 32 : 48);
         var divider = new string('-', width);
@@ -365,10 +419,10 @@ public class HardwareService : IHardwareService
         buffer.AddRange(EscInit);
 
         // Shop Header
-        var shopName = invoice.Company?.CompanyName ?? gstConfig?.TradeName ?? "Cafe Bliss POS";
-        var shopAddress = invoice.Shop?.AddressLine1 ?? "Main Road, Chennai";
-        var gstin = gstConfig?.GSTIN ?? invoice.Company?.GSTIN ?? "33AAAAA0000A1Z5";
-        var contact = invoice.Shop?.ContactNumber ?? invoice.Company?.MobileNumber ?? "9876543210";
+        var shopName = invoice.Company?.CompanyName ?? gstConfig?.TradeName ?? "LitePOS";
+        var shopAddress = invoice.Shop?.AddressLine1 ?? string.Empty;
+        var gstin = gstConfig?.GSTIN ?? invoice.Company?.GSTIN ?? string.Empty;
+        var contact = invoice.Shop?.ContactNumber ?? invoice.Company?.MobileNumber ?? string.Empty;
 
         buffer.AddRange(EscAlignCenter);
         buffer.AddRange(EscBoldOn);
@@ -532,10 +586,10 @@ public class HardwareService : IHardwareService
             GeneratedAtUtc: _dateTimeService.UtcNow);
     }
 
-    private async Task ClearDefaultPrintersAsync(CancellationToken cancellationToken)
+    private async Task ClearDefaultPrintersAsync(long companyId, CancellationToken cancellationToken)
     {
         var existingDefaults = await _printerRepository.Query()
-            .Where(p => p.IsDefault)
+            .Where(p => p.IsDefault && p.CompanyId == companyId)
             .ToListAsync(cancellationToken);
 
         foreach (var p in existingDefaults)

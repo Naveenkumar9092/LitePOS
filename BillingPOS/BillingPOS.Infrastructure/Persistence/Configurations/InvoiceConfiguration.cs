@@ -16,8 +16,12 @@ public class InvoiceConfiguration : IEntityTypeConfiguration<Invoice>
             .IsRequired()
             .HasMaxLength(50);
 
-        builder.HasIndex(i => i.InvoiceNumber)
+        builder.HasIndex(i => new { i.CompanyId, i.ShopId, i.InvoiceNumber })
             .IsUnique();
+
+        builder.HasIndex(i => i.CompanyId);
+        builder.HasIndex(i => i.ShopId);
+        builder.HasIndex(i => i.InvoiceDateUtc);
 
         builder.Property(i => i.DeviceId)
             .IsRequired()

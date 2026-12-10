@@ -5,6 +5,7 @@ import "package:billing_pos_app/core/database/app_database.dart";
 import "package:billing_pos_app/core/database/database_tables.dart";
 import "package:billing_pos_app/core/network/api_response.dart";
 import "package:billing_pos_app/core/network/dio_client.dart";
+import "package:billing_pos_app/features/sync/data/sync_repository.dart";
 import "../models/order_model.dart";
 
 class OrderRepository {
@@ -131,8 +132,14 @@ class OrderRepository {
         message: response.message,
       );
     } catch (e) {
-      // Offline fallback: cancel local record
+      // Offline fallback: cancel local record and queue outbox
       await _updateOfflineOrderStatus(id, OrderStatusEnum.cancelled.value, updatedBy: reason);
+      await SyncRepository.enqueueOutbox(
+        _db,
+        entityType: "ORDER_CANCEL",
+        entityGuid: "order-$id",
+        payload: {"orderId": id, "reason": reason},
+      );
       final offlineOrder = await _getOfflineOrderById(id);
       return offlineOrder;
     }

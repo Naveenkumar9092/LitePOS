@@ -7,7 +7,8 @@ import "cart_state.dart";
 final billingRepositoryProvider = Provider<BillingRepository>((ref) {
   final dioClient = ref.watch(dioClientProvider);
   final db = ref.watch(appDatabaseProvider);
-  return BillingRepository(dioClient, db);
+  final storage = ref.watch(storageServiceProvider);
+  return BillingRepository(dioClient, db, storage);
 });
 
 class BillingState {

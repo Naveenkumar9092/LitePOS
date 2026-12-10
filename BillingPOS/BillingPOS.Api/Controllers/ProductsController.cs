@@ -79,6 +79,7 @@ public class ProductsController : BaseApiController
     }
 
     [HttpPatch("{id:long}/availability")]
+    [Authorize(Roles = RoleConstants.Admin)]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> UpdateAvailability(long id, [FromBody] UpdateProductAvailabilityDto dto, CancellationToken cancellationToken)

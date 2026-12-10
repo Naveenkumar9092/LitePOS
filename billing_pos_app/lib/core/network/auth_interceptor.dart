@@ -5,29 +5,33 @@ import "../storage/storage_service.dart";
 
 class AuthInterceptor extends Interceptor {
   final IStorageService _storageService;
-  static bool _isAuthenticating = false;
-  static DateTime? _lastAuthAttempt;
-  static bool _lastAuthFailed = false;
+  static Future<String?>? _refreshFuture;
 
   AuthInterceptor(this._storageService);
 
-  Future<String?> _getValidCloudToken() async {
-    final token = await _storageService.read(AppConstants.tokenKey);
-    if (token != null && token.isNotEmpty && !token.startsWith("offline-token")) {
-      return token;
+  Future<String?> _tryRefreshAccessToken() async {
+    if (_refreshFuture != null) {
+      return _refreshFuture;
     }
 
-    if (_isAuthenticating) return null;
-
-    // Cooldown: When offline, do not spam authentication requests for every background call
-    if (_lastAuthFailed && _lastAuthAttempt != null) {
-      if (DateTime.now().difference(_lastAuthAttempt!) < const Duration(seconds: 30)) {
-        return null;
-      }
+    _refreshFuture = _performTokenRefresh();
+    try {
+      return await _refreshFuture;
+    } finally {
+      _refreshFuture = null;
     }
+  }
 
-    _isAuthenticating = true;
-    _lastAuthAttempt = DateTime.now();
+  Future<String?> _performTokenRefresh() async {
+    final accessToken = await _storageService.read(AppConstants.tokenKey);
+    final refreshToken = await _storageService.read(AppConstants.refreshTokenKey);
+    if (accessToken == null ||
+        accessToken.isEmpty ||
+        accessToken.startsWith("offline-token") ||
+        refreshToken == null ||
+        refreshToken.isEmpty) {
+      return null;
+    }
 
     try {
       final dio = Dio(BaseOptions(
@@ -36,32 +40,27 @@ class AuthInterceptor extends Interceptor {
         receiveTimeout: const Duration(seconds: 15),
       ));
       final res = await dio.post(
-        ApiEndpoints.login,
+        ApiEndpoints.refreshToken,
         data: {
-          "username": "sadmin",
-          "password": "SAdmin@123!",
-          "deviceId": "POS-TERMINAL-01",
+          "accessToken": accessToken,
+          "refreshToken": refreshToken,
         },
       );
-      if (res.data != null && res.data["data"] != null) {
-        final cloudToken = res.data["data"]["accessToken"]?.toString();
-        if (cloudToken != null && cloudToken.isNotEmpty) {
-          await _storageService.write(AppConstants.tokenKey, cloudToken);
-          final refresh = res.data["data"]["refreshToken"]?.toString();
-          if (refresh != null) {
-            await _storageService.write(AppConstants.refreshTokenKey, refresh);
+      final data = res.data?["data"];
+      if (data is Map<String, dynamic>) {
+        final newAccess = data["accessToken"]?.toString();
+        final newRefresh = data["refreshToken"]?.toString();
+        if (newAccess != null && newAccess.isNotEmpty) {
+          await _storageService.write(AppConstants.tokenKey, newAccess);
+          if (newRefresh != null && newRefresh.isNotEmpty) {
+            await _storageService.write(AppConstants.refreshTokenKey, newRefresh);
           }
-          _lastAuthFailed = false;
-          return cloudToken;
+          return newAccess;
         }
       }
-      _lastAuthFailed = true;
     } catch (_) {
-      _lastAuthFailed = true;
-    } finally {
-      _isAuthenticating = false;
+      // Refresh failed; caller will clear stale tokens
     }
-
     return null;
   }
 
@@ -70,17 +69,7 @@ class AuthInterceptor extends Interceptor {
     RequestOptions options,
     RequestInterceptorHandler handler,
   ) async {
-    var token = await _storageService.read(AppConstants.tokenKey);
-
-    // If offline-token or no token is stored, silently acquire a real JWT so cloud requests succeed
-    if (token == null || token.isEmpty || token.startsWith("offline-token")) {
-      if (!options.path.contains("/auth/login")) {
-        final cloudToken = await _getValidCloudToken();
-        if (cloudToken != null) {
-          token = cloudToken;
-        }
-      }
-    }
+    final token = await _storageService.read(AppConstants.tokenKey);
 
     if (token != null && token.isNotEmpty && !token.startsWith("offline-token")) {
       options.headers["Authorization"] = "Bearer $token";
@@ -101,9 +90,27 @@ class AuthInterceptor extends Interceptor {
   void onError(DioException err, ErrorInterceptorHandler handler) async {
     if (err.response?.statusCode == 401) {
       final path = err.requestOptions.path;
-      if (!path.contains("/auth/logout") && !path.contains("/auth/login")) {
-        // Clear invalid token so next request acquires a fresh one
+      if (!path.contains("/auth/logout") &&
+          !path.contains("/auth/login") &&
+          !path.contains("/auth/refresh")) {
+        final refreshedToken = await _tryRefreshAccessToken();
+        if (refreshedToken != null && refreshedToken.isNotEmpty) {
+          try {
+            final retryDio = Dio(BaseOptions(
+              baseUrl: ApiEndpoints.baseUrl,
+              connectTimeout: const Duration(seconds: 15),
+              receiveTimeout: const Duration(seconds: 15),
+            ));
+            final opts = err.requestOptions;
+            opts.headers["Authorization"] = "Bearer $refreshedToken";
+            final response = await retryDio.fetch<dynamic>(opts);
+            return handler.resolve(response);
+          } catch (_) {
+            // Fall through to clear invalid tokens
+          }
+        }
         await _storageService.delete(AppConstants.tokenKey);
+        await _storageService.delete(AppConstants.refreshTokenKey);
       }
     }
     return handler.next(err);

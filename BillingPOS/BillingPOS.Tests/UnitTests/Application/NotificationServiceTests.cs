@@ -48,6 +48,17 @@ public class NotificationServiceTests : IDisposable
         var syncRepo = new GenericRepository<SyncAuditLog>(_dbContext);
         var unitOfWork = new UnitOfWork(_dbContext);
         var loggerMock = new Mock<ILogger<NotificationService>>();
+        var healthMock = new Mock<IHealthCheckService>();
+        healthMock.Setup(h => h.GetHealthStatusAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HealthCheckDto
+            {
+                Status = "Healthy",
+                DatabaseConnected = true,
+                DatabaseProvider = "InMemory",
+                Environment = "Testing",
+                Version = "1.0.0",
+                ServerTimeUtc = _baseDate
+            });
 
         _notificationService = new NotificationService(
             auditLogRepo,
@@ -62,7 +73,8 @@ public class NotificationServiceTests : IDisposable
             mockDateTimeService.Object,
             new SendInvoiceNotificationDtoValidator(),
             new UpdateShopPreferenceDtoValidator(),
-            loggerMock.Object);
+            loggerMock.Object,
+            healthCheckService: healthMock.Object);
     }
 
     private void SeedTestData()
@@ -179,16 +191,16 @@ public class NotificationServiceTests : IDisposable
         var result = await _notificationService.SendInvoiceEmailAsync(dto);
 
         result.Should().NotBeNull();
-        result.Success.Should().BeTrue();
+        result.Success.Should().BeFalse();
         result.Channel.Should().Be(NotificationChannel.Email);
         result.Recipient.Should().Be("priya@example.com");
         result.InvoiceNumber.Should().Be("INV-20261114-0010");
-        result.MessageId.Should().StartWith("EMAIL-MSG-");
+        result.Message.Should().Contain("not configured");
 
         var auditLog = await _dbContext.NotificationAuditLogs.FirstOrDefaultAsync(x => x.InvoiceId == 10);
         auditLog.Should().NotBeNull();
         auditLog!.Channel.Should().Be(NotificationChannel.Email);
-        auditLog.Status.Should().Be(NotificationStatus.Sent);
+        auditLog.Status.Should().Be(NotificationStatus.Failed);
         auditLog.MessageBody.Should().Contain("Cappuccino");
     }
 
@@ -217,8 +229,9 @@ public class NotificationServiceTests : IDisposable
 
         var result = await _notificationService.SendInvoiceEmailAsync(dto);
 
-        result.Success.Should().BeTrue();
+        result.Success.Should().BeFalse();
         result.Recipient.Should().Be("custom.recipient@company.org");
+        result.Message.Should().Contain("not configured");
     }
 
     [Fact]
@@ -233,14 +246,14 @@ public class NotificationServiceTests : IDisposable
         var result = await _notificationService.SendInvoiceWhatsAppAsync(dto);
 
         result.Should().NotBeNull();
-        result.Success.Should().BeTrue();
+        result.Success.Should().BeFalse();
         result.Channel.Should().Be(NotificationChannel.WhatsApp);
         result.Recipient.Should().Be("9876543201");
-        result.MessageId.Should().StartWith("WA-MSG-");
+        result.Message.Should().Contain("not configured");
 
         var auditLog = await _dbContext.NotificationAuditLogs.FirstOrDefaultAsync(x => x.Channel == NotificationChannel.WhatsApp);
         auditLog.Should().NotBeNull();
-        auditLog!.Status.Should().Be(NotificationStatus.Sent);
+        auditLog!.Status.Should().Be(NotificationStatus.Failed);
         auditLog.MessageBody.Should().Contain("TAX INVOICE");
         auditLog.MessageBody.Should().Contain("Cappuccino");
     }
@@ -325,16 +338,27 @@ public class NotificationServiceTests : IDisposable
     [Fact]
     public async Task CreateDatabaseBackupAsync_ReturnsBackupResult_AndUpdatesLastBackupUtc()
     {
-        var result = await _notificationService.CreateDatabaseBackupAsync();
+        var tempDir = Path.Combine(Path.GetTempPath(), $"LitePOS_BackupTest_{Guid.NewGuid():N}");
+        Environment.SetEnvironmentVariable("BACKUP_DIRECTORY", tempDir);
+        try
+        {
+            var result = await _notificationService.CreateDatabaseBackupAsync();
 
-        result.Should().NotBeNull();
-        result.Status.Should().Be("Completed");
-        result.BackupFileName.Should().StartWith("LitePOS_Backup_");
-        result.BackupSizeBytes.Should().BeGreaterThan(0);
+            result.Should().NotBeNull();
+            result.Status.Should().Be("Completed");
+            result.BackupFileName.Should().StartWith("LitePOS_Export_");
+            result.BackupSizeBytes.Should().BeGreaterThan(0);
+            File.Exists(result.BackupLocation).Should().BeTrue();
 
-        var pref = await _dbContext.ShopPreferences.FirstOrDefaultAsync();
-        pref.Should().NotBeNull();
-        pref!.LastBackupUtc.Should().Be(_baseDate);
+            var pref = await _dbContext.ShopPreferences.FirstOrDefaultAsync();
+            pref.Should().NotBeNull();
+            pref!.LastBackupUtc.Should().Be(_baseDate);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("BACKUP_DIRECTORY", null);
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
+        }
     }
 
     [Fact]

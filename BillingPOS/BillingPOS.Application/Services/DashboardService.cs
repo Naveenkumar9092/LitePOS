@@ -23,6 +23,8 @@ public class DashboardService : IDashboardService
     private readonly ICurrentUserService _currentUserService;
     private readonly IDateTimeService _dateTimeService;
     private readonly IMemoryCache? _memoryCache;
+    private readonly IHealthCheckService? _healthCheckService;
+    private readonly IRepository<CashRegister>? _cashRegisterRepository;
     private static readonly DateTime AppStartTimeUtc = DateTime.UtcNow;
 
     public DashboardService(
@@ -37,7 +39,9 @@ public class DashboardService : IDashboardService
         IRepository<LoginAuditLog> auditLogRepository,
         ICurrentUserService currentUserService,
         IDateTimeService dateTimeService,
-        IMemoryCache? memoryCache = null)
+        IMemoryCache? memoryCache = null,
+        IHealthCheckService? healthCheckService = null,
+        IRepository<CashRegister>? cashRegisterRepository = null)
     {
         _invoiceRepository = invoiceRepository;
         _paymentRepository = paymentRepository;
@@ -51,6 +55,8 @@ public class DashboardService : IDashboardService
         _currentUserService = currentUserService;
         _dateTimeService = dateTimeService;
         _memoryCache = memoryCache;
+        _healthCheckService = healthCheckService;
+        _cashRegisterRepository = cashRegisterRepository;
     }
 
     public async Task<ApiResponse<SAdminDashboardDto>> GetSAdminDashboardAsync(CancellationToken cancellationToken = default)
@@ -106,7 +112,17 @@ public class DashboardService : IDashboardService
 
         var uptime = (now - AppStartTimeUtc);
         var uptimeString = $"{(int)uptime.TotalHours}h {uptime.Minutes}m";
-        var appHealth = new AppHealthDto("Healthy", "SQL Server (Connected)", uptimeString, now);
+        var dbStatus = "Configured";
+        var apiStatus = "Healthy";
+        if (_healthCheckService != null)
+        {
+            var health = await _healthCheckService.GetHealthStatusAsync(cancellationToken);
+            dbStatus = health.DatabaseConnected
+                ? $"{health.DatabaseProvider} (Connected)"
+                : $"{health.DatabaseProvider} (Disconnected)";
+            if (!health.DatabaseConnected) apiStatus = "Degraded";
+        }
+        var appHealth = new AppHealthDto(apiStatus, dbStatus, uptimeString, now);
 
         var recentAuditLogs = await _auditLogRepository.Query().AsNoTracking()
             .OrderByDescending(a => a.AttemptedAtUtc)
@@ -319,7 +335,11 @@ public class DashboardService : IDashboardService
         // Cashier payments
         var cashierPaymentsQuery = _paymentRepository.Query()
             .Include(p => p.Invoice)
-            .Where(p => p.Invoice.CashierId == targetCashierId && p.CreatedAtUtc >= targetDate && p.CreatedAtUtc < nextDay && p.PaymentStatus == PaymentStatus.Paid);
+            .Where(p => p.Invoice.CashierId == targetCashierId
+                        && (!shopId.HasValue || p.Invoice.ShopId == shopId.Value)
+                        && p.CreatedAtUtc >= targetDate
+                        && p.CreatedAtUtc < nextDay
+                        && p.PaymentStatus == PaymentStatus.Paid);
 
         var cashCollected = await cashierPaymentsQuery
             .Where(p => p.PaymentMode == PaymentMode.Cash)
@@ -334,13 +354,13 @@ public class DashboardService : IDashboardService
             .SumAsync(p => (decimal?)p.Amount, cancellationToken) ?? 0m;
 
         var heldBillsCount = await _invoiceRepository.CountAsync(
-            i => i.CashierId == targetCashierId && i.InvoiceStatus == InvoiceStatus.Held, 
+            i => i.CashierId == targetCashierId && (!shopId.HasValue || i.ShopId == shopId.Value) && i.InvoiceStatus == InvoiceStatus.Held, 
             cancellationToken);
 
         var recentTransactions = await _invoiceRepository.Query()
             .Include(i => i.Customer)
             .Include(i => i.Payments)
-            .Where(i => i.CashierId == targetCashierId)
+            .Where(i => i.CashierId == targetCashierId && (!shopId.HasValue || i.ShopId == shopId.Value))
             .OrderByDescending(i => i.InvoiceDateUtc)
             .Take(10)
             .Select(i => new RecentTransactionDto(
@@ -356,12 +376,27 @@ public class DashboardService : IDashboardService
             ))
             .ToListAsync(cancellationToken);
 
-        const decimal openingFloat = 1000.00m;
+        decimal openingFloat = 0m;
+        DateTime shiftStart = targetDate.AddHours(9);
+        if (_cashRegisterRepository != null)
+        {
+            var regQuery = _cashRegisterRepository.Query()
+                .AsNoTracking()
+                .Where(c => c.CashierId == targetCashierId && c.OpeningTimeUtc >= targetDate && c.OpeningTimeUtc < nextDay);
+            if (shopId.HasValue)
+                regQuery = regQuery.Where(c => c.ShopId == shopId.Value);
+            var register = await regQuery.OrderByDescending(c => c.OpeningTimeUtc).FirstOrDefaultAsync(cancellationToken);
+            if (register != null)
+            {
+                openingFloat = register.OpeningFloat;
+                shiftStart = register.OpeningTimeUtc;
+            }
+        }
         var totalCollected = cashCollected + upiCollected + cardCollected;
         var cashOnHand = openingFloat + cashCollected;
 
         var shiftSummary = new ShiftSummaryDto(
-            targetDate.AddHours(9),
+            shiftStart,
             openingFloat,
             totalCollected,
             cashOnHand,
@@ -403,6 +438,17 @@ public class DashboardService : IDashboardService
         var query = _invoiceRepository.Query()
             .Where(i => i.InvoiceDateUtc >= startDate && i.InvoiceStatus != InvoiceStatus.Cancelled);
 
+        if (_currentUserService.Role != RoleConstants.SAdmin && _currentUserService.CompanyId.HasValue)
+        {
+            var cid = _currentUserService.CompanyId.Value;
+            query = query.Where(i => i.CompanyId == cid);
+        }
+        if (_currentUserService.Role == RoleConstants.Cashier && _currentUserService.ShopId.HasValue)
+        {
+            var sid = _currentUserService.ShopId.Value;
+            query = query.Where(i => i.ShopId == sid);
+        }
+
         var totalInvoices = await query.CountAsync(cancellationToken);
         var totalSales = await query.SumAsync(i => (decimal?)i.GrandTotal, cancellationToken) ?? 0m;
         var totalTax = await query.SumAsync(i => (decimal?)i.TaxAmount, cancellationToken) ?? 0m;
@@ -433,7 +479,19 @@ public class DashboardService : IDashboardService
         };
 
         var query = _paymentRepository.Query()
+            .Include(p => p.Invoice)
             .Where(p => p.CreatedAtUtc >= startDate && p.PaymentStatus == PaymentStatus.Paid);
+
+        if (_currentUserService.Role != RoleConstants.SAdmin && _currentUserService.CompanyId.HasValue)
+        {
+            var cid = _currentUserService.CompanyId.Value;
+            query = query.Where(p => p.Invoice.CompanyId == cid);
+        }
+        if (_currentUserService.Role == RoleConstants.Cashier && _currentUserService.ShopId.HasValue)
+        {
+            var sid = _currentUserService.ShopId.Value;
+            query = query.Where(p => p.Invoice.ShopId == sid);
+        }
 
         var cash = await query.Where(p => p.PaymentMode == PaymentMode.Cash).SumAsync(p => (decimal?)p.Amount, cancellationToken) ?? 0m;
         var upi = await query.Where(p => p.PaymentMode == PaymentMode.UPI).SumAsync(p => (decimal?)p.Amount, cancellationToken) ?? 0m;
@@ -468,6 +526,17 @@ public class DashboardService : IDashboardService
             .Include(i => i.Cashier)
             .Include(i => i.Payments)
             .AsNoTracking();
+
+        if (_currentUserService.Role != RoleConstants.SAdmin && _currentUserService.CompanyId.HasValue)
+        {
+            var cid = _currentUserService.CompanyId.Value;
+            query = query.Where(i => i.CompanyId == cid);
+        }
+        if (_currentUserService.Role == RoleConstants.Cashier && _currentUserService.ShopId.HasValue)
+        {
+            var sid = _currentUserService.ShopId.Value;
+            query = query.Where(i => i.ShopId == sid);
+        }
 
         if (cashierId.HasValue && cashierId.Value > 0)
         {

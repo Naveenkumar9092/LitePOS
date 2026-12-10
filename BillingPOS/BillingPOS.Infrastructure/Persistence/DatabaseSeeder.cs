@@ -38,6 +38,7 @@ public static class DatabaseSeeder
             INSERT INTO "Applications" ("Id", "AppName", "AppCode", "Description", "DefaultCurrencyCode", "DefaultTimeZone", "DefaultGstRate", "IsActive", "CreatedAtUtc")
             SELECT 1, 'LitePOS', 'LITEPOS', 'Smart Retail & Billing POS Platform', 'INR', 'India Standard Time', 5.00, TRUE, NOW()
             WHERE NOT EXISTS (SELECT 1 FROM "Applications" WHERE "Id" = 1);
+            SELECT setval(pg_get_serial_sequence('"Applications"', 'Id'), COALESCE((SELECT MAX("Id") FROM "Applications"), 1));
 
             ALTER TABLE "Companies" ADD COLUMN IF NOT EXISTS "AppId" bigint NOT NULL DEFAULT 1;
             ALTER TABLE "Shops" ADD COLUMN IF NOT EXISTS "AppId" bigint NOT NULL DEFAULT 1;
@@ -73,6 +74,23 @@ public static class DatabaseSeeder
                 "OccurredAtUtc" timestamp with time zone NOT NULL DEFAULT NOW()
             );
             CREATE INDEX IF NOT EXISTS "IX_PlatformAuditLogs_OccurredAtUtc" ON "PlatformAuditLogs" ("OccurredAtUtc" DESC);
+            CREATE INDEX IF NOT EXISTS "IX_PlatformAuditLogs_CompanyId" ON "PlatformAuditLogs" ("CompanyId");
+
+            -- Tenant-scoped composite unique indexes (non-destructive)
+            DROP INDEX IF EXISTS "IX_Orders_OrderNumber";
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_Orders_CompanyId_ShopId_OrderNumber" ON "Orders" ("CompanyId", "ShopId", "OrderNumber");
+            CREATE INDEX IF NOT EXISTS "IX_Orders_CompanyId" ON "Orders" ("CompanyId");
+            CREATE INDEX IF NOT EXISTS "IX_Orders_ShopId" ON "Orders" ("ShopId");
+
+            DROP INDEX IF EXISTS "IX_Invoices_InvoiceNumber";
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_Invoices_CompanyId_ShopId_InvoiceNumber" ON "Invoices" ("CompanyId", "ShopId", "InvoiceNumber");
+            CREATE INDEX IF NOT EXISTS "IX_Invoices_CompanyId" ON "Invoices" ("CompanyId");
+            CREATE INDEX IF NOT EXISTS "IX_Invoices_ShopId" ON "Invoices" ("ShopId");
+            CREATE INDEX IF NOT EXISTS "IX_Invoices_InvoiceDateUtc" ON "Invoices" ("InvoiceDateUtc");
+
+            DROP INDEX IF EXISTS "IX_CreditNotes_CreditNoteNumber";
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_CreditNotes_CompanyId_ShopId_CreditNoteNumber" ON "CreditNotes" ("CompanyId", "ShopId", "CreditNoteNumber");
+            CREATE INDEX IF NOT EXISTS "IX_CreditNotes_CompanyId" ON "CreditNotes" ("CompanyId");
             """;
 
         await context.Database.ExecuteSqlRawAsync(sql, cancellationToken);

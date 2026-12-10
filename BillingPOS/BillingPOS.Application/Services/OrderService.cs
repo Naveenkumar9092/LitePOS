@@ -64,10 +64,31 @@ public class OrderService : IOrderService
                 return ApiResponse<OrderDto>.FailureResult("Validation failed.", errors);
             }
 
+            var companyId = _currentUserService.CompanyId ?? 0;
+            var shopId = _currentUserService.ShopId ?? 0;
+            if (_currentUserService.IsAuthenticated)
+            {
+                if (companyId <= 0)
+                {
+                    return ApiResponse<OrderDto>.FailureResult("Authenticated company context is required.");
+                }
+                if (shopId <= 0)
+                {
+                    return ApiResponse<OrderDto>.FailureResult("Authenticated branch context is required.");
+                }
+            }
+            else
+            {
+                if (companyId <= 0) companyId = 1;
+                if (shopId <= 0) shopId = 1;
+            }
+
             Customer? customer = null;
             if (dto.CustomerId.HasValue && dto.CustomerId.Value > 0)
             {
-                customer = await _customerRepository.GetByIdAsync(dto.CustomerId.Value, cancellationToken);
+                customer = await _customerRepository.FirstOrDefaultAsync(
+                    c => c.Id == dto.CustomerId.Value && c.CompanyId == companyId,
+                    cancellationToken);
                 if (customer == null)
                 {
                     return ApiResponse<OrderDto>.FailureResult($"Customer with ID {dto.CustomerId.Value} was not found.");
@@ -76,7 +97,7 @@ public class OrderService : IOrderService
 
             var productIds = dto.Items.Select(i => i.ProductId).Distinct().ToList();
             var products = await _productRepository.Query()
-                .Where(p => productIds.Contains(p.Id))
+                .Where(p => p.CompanyId == companyId && productIds.Contains(p.Id))
                 .ToDictionaryAsync(p => p.Id, cancellationToken);
 
             foreach (var item in dto.Items)
@@ -95,7 +116,7 @@ public class OrderService : IOrderService
             // Generate order number
             var today = _dateTimeService.UtcNow.Date;
             var todayCount = await _orderRepository.Query()
-                .CountAsync(o => o.CreatedAtUtc >= today, cancellationToken);
+                .CountAsync(o => o.CompanyId == companyId && o.CreatedAtUtc >= today, cancellationToken);
             var orderNumber = $"ORD-{_dateTimeService.UtcNow:yyyyMMdd}-{(todayCount + 1):D4}";
 
             decimal subTotal = 0;
@@ -142,8 +163,6 @@ public class OrderService : IOrderService
 
             var cashierUsername = _currentUserService.Username ?? "Cashier";
             var appId = _currentUserService.AppId ?? 1;
-            var companyId = _currentUserService.CompanyId ?? 1;
-            var shopId = _currentUserService.ShopId ?? 1;
 
             var order = new Order
             {

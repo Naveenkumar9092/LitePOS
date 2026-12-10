@@ -24,6 +24,22 @@ public class CompanyController : BaseApiController
         return CreatedResponse("/api/v1/company/profile", result, "Company and Shop registered successfully.");
     }
 
+    [HttpGet("all")]
+    [Authorize(Roles = RoleConstants.SAdmin)]
+    public async Task<IActionResult> GetAllCompanies(CancellationToken cancellationToken)
+    {
+        var result = await _companyService.GetAllCompaniesAsync(cancellationToken);
+        return OkResponse(result, "Companies retrieved successfully.");
+    }
+
+    [HttpPatch("{id:long}/status")]
+    [Authorize(Roles = RoleConstants.SAdmin)]
+    public async Task<IActionResult> UpdateCompanyStatus(long id, [FromBody] UpdateApplicationStatusDto request, CancellationToken cancellationToken)
+    {
+        var result = await _companyService.UpdateCompanyStatusAsync(id, request.IsActive, cancellationToken);
+        return OkResponse(result, $"Company {(request.IsActive ? "activated" : "deactivated")} successfully.");
+    }
+
     [HttpGet("profile")]
     public async Task<IActionResult> GetProfile(CancellationToken cancellationToken)
     {

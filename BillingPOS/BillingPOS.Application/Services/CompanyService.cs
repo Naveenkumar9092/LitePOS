@@ -4,6 +4,7 @@ using BillingPOS.Application.Interfaces;
 using BillingPOS.Domain.Entities;
 using BillingPOS.Domain.Interfaces;
 using FluentValidation;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using ValidationException = BillingPOS.Application.Exceptions.ValidationException;
 
@@ -60,11 +61,13 @@ public class CompanyService : ICompanyService
             throw new ValidationException(validationResult.Errors.Select(e => e.ErrorMessage));
         }
 
-        // Enforce constraint: Only one company and one shop supported
-        var existingCompany = await _companyRepository.FirstOrDefaultAsync(c => c.IsActive, cancellationToken);
-        if (existingCompany != null)
+        var normalizedName = request.CompanyName.Trim();
+        var duplicateCompany = await _companyRepository.FirstOrDefaultAsync(
+            c => c.CompanyName.ToLower() == normalizedName.ToLower(),
+            cancellationToken);
+        if (duplicateCompany != null)
         {
-            throw new AppException("Company and Shop have already been initialized. Only one company and one shop is supported.");
+            throw new AppException($"A company named '{normalizedName}' already exists.");
         }
 
         var company = new Company
@@ -109,6 +112,32 @@ public class CompanyService : ICompanyService
         InvalidateCompanyCache(company.Id, shop.Id);
 
         return MapToProfileDto(company, shop);
+    }
+
+    public async Task<List<CompanyProfileDto>> GetAllCompaniesAsync(CancellationToken cancellationToken = default)
+    {
+        var companies = await _companyRepository.Query()
+            .Include(c => c.Shops)
+            .OrderByDescending(c => c.CreatedAtUtc)
+            .ToListAsync(cancellationToken);
+
+        return companies.Select(c =>
+        {
+            var defaultShop = c.Shops.FirstOrDefault(s => s.IsDefault) ?? c.Shops.FirstOrDefault();
+            return MapToProfileDto(c, defaultShop);
+        }).ToList();
+    }
+
+    public async Task<bool> UpdateCompanyStatusAsync(long companyId, bool isActive, CancellationToken cancellationToken = default)
+    {
+        var company = await _companyRepository.GetByIdAsync(companyId, cancellationToken)
+            ?? throw new NotFoundException($"Company with ID {companyId} was not found.");
+
+        company.IsActive = isActive;
+        _companyRepository.Update(company);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        InvalidateCompanyCache(company.Id, null);
+        return true;
     }
 
     public async Task<CompanyProfileDto> GetCompanyProfileAsync(CancellationToken cancellationToken = default)

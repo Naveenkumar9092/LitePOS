@@ -556,7 +556,21 @@ public class UserService : IUserService
         int limit = 100, 
         CancellationToken cancellationToken = default)
     {
-        var logs = await _auditLogRepository.Query()
+        var query = _auditLogRepository.Query()
+            .Include(l => l.User)
+            .AsQueryable();
+
+        if (!string.Equals(_currentUserService.Role, "SAdmin", StringComparison.OrdinalIgnoreCase))
+        {
+            var companyId = _currentUserService.CompanyId ?? 0;
+            if (companyId <= 0)
+            {
+                return ApiResponse<List<LoginAuditLogDto>>.Fail("Company context is required.");
+            }
+            query = query.Where(l => l.User != null && l.User.CompanyId == companyId);
+        }
+
+        var logs = await query
             .OrderByDescending(l => l.AttemptedAtUtc)
             .Take(limit)
             .Select(l => new LoginAuditLogDto(

@@ -10,7 +10,11 @@ public static class AuthenticationConfiguration
         this IServiceCollection services, 
         IConfiguration configuration)
     {
-        var secret = configuration["JwtSettings:Secret"] ?? "SuperSecretKeyForLitePOSBillingAppProductionGrade1234567890!";
+        var secret = Environment.GetEnvironmentVariable("JWT_SECRET") ?? configuration["JwtSettings:Secret"];
+        if (string.IsNullOrWhiteSpace(secret))
+        {
+            throw new InvalidOperationException("JwtSettings:Secret (or JWT_SECRET environment variable) must be configured.");
+        }
         var issuer = configuration["JwtSettings:Issuer"] ?? "LitePOS.Api";
         var audience = configuration["JwtSettings:Audience"] ?? "LitePOS.Client";
 

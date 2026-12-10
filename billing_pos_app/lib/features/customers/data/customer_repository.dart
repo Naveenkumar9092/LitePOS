@@ -7,6 +7,7 @@ import "package:billing_pos_app/core/database/database_tables.dart";
 import "package:billing_pos_app/core/network/api_response.dart";
 import "package:billing_pos_app/core/network/dio_client.dart";
 import "package:billing_pos_app/features/company/data/company_repository.dart";
+import "package:billing_pos_app/features/sync/data/sync_repository.dart";
 import "../models/customer_model.dart";
 
 final customerRepositoryProvider = Provider<CustomerRepository>((ref) {
@@ -178,6 +179,19 @@ class CustomerRepository {
   Future<ApiResponse<CustomerModel>> createCustomer(CreateCustomerRequest request) async {
     // 1. FAST LOCAL-FIRST: Save in SQLite immediately (< 1ms)
     final db = await _db.database;
+    final existingRows = await db.query(
+      DatabaseTables.localCustomer,
+      where: "MobileNumber = ?",
+      whereArgs: [request.mobileNumber.trim()],
+      limit: 1,
+    );
+    if (existingRows.isNotEmpty) {
+      return ApiResponse<CustomerModel>(
+        success: false,
+        message: "Customer with mobile number '${request.mobileNumber.trim()}' already exists.",
+      );
+    }
+
     final maxIdRow = await db.rawQuery("SELECT MAX(CustomerId) as maxId FROM ${DatabaseTables.localCustomer}");
     final maxId = (maxIdRow.first["maxId"] as num?)?.toInt() ?? 0;
     final localId = maxId > 0 ? maxId + 1 : (DateTime.now().millisecondsSinceEpoch % 100000);
@@ -206,6 +220,13 @@ class CustomerRepository {
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
 
+    await SyncRepository.enqueueOutbox(
+      _db,
+      entityType: "CUSTOMER",
+      entityGuid: localCustomer.customerGuid,
+      payload: request.toJson(),
+    );
+
     // 2. Next: sync with Online DB in background
     unawaited(_syncCreateCustomerInBackground(localCustomer, request));
 
@@ -224,7 +245,21 @@ class CustomerRepository {
       );
       if (response.success && response.data != null) {
         final serverCustomer = CustomerModel.fromJson(response.data as Map<String, dynamic>);
+        final db = await _db.database;
+        if (serverCustomer.id != localCustomer.id) {
+          await db.delete(
+            DatabaseTables.localCustomer,
+            where: "CustomerId = ? OR CustomerGuid = ?",
+            whereArgs: [localCustomer.id, localCustomer.customerGuid],
+          );
+        }
         await _cacheSingleCustomerLocally(serverCustomer);
+        await db.update(
+          DatabaseTables.localSyncOutbox,
+          {"SyncStatus": 3},
+          where: "EntityType = 'CUSTOMER' AND EntityGuid = ?",
+          whereArgs: [localCustomer.customerGuid],
+        );
       }
     } catch (_) {}
   }
@@ -294,27 +329,132 @@ class CustomerRepository {
     );
   }
 
-  /// Get Purchase History
+  /// Get Purchase History (API + SQLite Local Fallback / Merge)
   Future<ApiResponse<CustomerPurchaseHistoryModel>> getPurchaseHistory(int id) async {
+    CustomerPurchaseHistoryModel? remoteHistory;
     try {
       final response = await _dioClient.get("${ApiEndpoints.customers}/$id/history");
       if (response.success && response.data != null) {
-        final history = CustomerPurchaseHistoryModel.fromJson(response.data as Map<String, dynamic>);
+        remoteHistory = CustomerPurchaseHistoryModel.fromJson(response.data as Map<String, dynamic>);
+      }
+    } catch (_) {}
+
+    final localHistory = await _loadLocalPurchaseHistory(id);
+
+    if (remoteHistory != null) {
+      if (localHistory == null || localHistory.invoices.isEmpty) {
         return ApiResponse<CustomerPurchaseHistoryModel>(
           success: true,
-          message: response.message,
-          data: history,
+          message: "Customer history loaded.",
+          data: remoteHistory,
         );
       }
+
+      // Merge any local unsynced invoices not yet returned by the server
+      final existingNumbers = remoteHistory.invoices.map((i) => i.invoiceNumber).toSet();
+      final extraLocal = localHistory.invoices
+          .where((i) => !existingNumbers.contains(i.invoiceNumber))
+          .toList();
+      if (extraLocal.isEmpty) {
+        return ApiResponse<CustomerPurchaseHistoryModel>(
+          success: true,
+          message: "Customer history loaded.",
+          data: remoteHistory,
+        );
+      }
+
+      final mergedInvoices = [...extraLocal, ...remoteHistory.invoices];
+      mergedInvoices.sort((a, b) => b.invoiceDateUtc.compareTo(a.invoiceDateUtc));
+      final mergedSpent = mergedInvoices.fold<double>(0.0, (s, i) => s + i.grandTotal);
       return ApiResponse<CustomerPurchaseHistoryModel>(
-        success: false,
-        message: response.message,
+        success: true,
+        message: "Customer history loaded (including pending offline bills).",
+        data: CustomerPurchaseHistoryModel(
+          customerId: remoteHistory.customerId,
+          customerName: remoteHistory.customerName,
+          mobileNumber: remoteHistory.mobileNumber,
+          gstin: remoteHistory.gstin,
+          totalInvoices: mergedInvoices.length,
+          totalSpent: mergedSpent,
+          firstVisitDateUtc: mergedInvoices.last.invoiceDateUtc,
+          lastVisitDateUtc: mergedInvoices.first.invoiceDateUtc,
+          invoices: mergedInvoices,
+        ),
       );
-    } catch (e) {
+    }
+
+    if (localHistory != null) {
       return ApiResponse<CustomerPurchaseHistoryModel>(
-        success: false,
-        message: "Failed to load purchase history: $e",
+        success: true,
+        message: "Loaded from local database.",
+        data: localHistory,
       );
+    }
+
+    return ApiResponse<CustomerPurchaseHistoryModel>(
+      success: false,
+      message: "Customer purchase history unavailable.",
+    );
+  }
+
+  Future<CustomerPurchaseHistoryModel?> _loadLocalPurchaseHistory(int id) async {
+    try {
+      final db = await _db.database;
+      final custRows = await db.query(
+        DatabaseTables.localCustomer,
+        where: "CustomerId = ?",
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (custRows.isEmpty) return null;
+      final cust = custRows.first;
+
+      final invRows = await db.query(
+        DatabaseTables.localInvoice,
+        where: "CustomerId = ? AND InvoiceStatus != 3 AND InvoiceStatus != 4",
+        whereArgs: [id],
+        orderBy: "InvoiceDateUTC DESC",
+      );
+
+      final invoices = <CustomerInvoiceModel>[];
+      double totalSpent = 0.0;
+      for (final inv in invRows) {
+        final invId = (inv["InvoiceId"] as num).toInt();
+        final detailRows = await db.rawQuery(
+          "SELECT COALESCE(SUM(Quantity), 0) as Qty FROM ${DatabaseTables.localInvoiceDetail} WHERE InvoiceId = ?",
+          [invId],
+        );
+        final itemCount = (detailRows.first["Qty"] as num?)?.toInt() ?? 0;
+        final grandTotal = (inv["GrandTotal"] as num?)?.toDouble() ?? 0.0;
+        totalSpent += grandTotal;
+        final payStatusInt = (inv["PaymentStatus"] as num?)?.toInt() ?? 2;
+        final payStatusStr = payStatusInt == 2
+            ? "Paid"
+            : (payStatusInt == 3 ? "Partial" : "Pending");
+
+        invoices.add(CustomerInvoiceModel(
+          invoiceId: invId,
+          invoiceNumber: inv["InvoiceNumber"]?.toString() ?? "",
+          invoiceDateUtc: DateTime.tryParse(inv["InvoiceDateUTC"]?.toString() ?? "") ?? DateTime.now(),
+          grandTotal: grandTotal,
+          paymentStatus: payStatusStr,
+          totalItems: itemCount,
+        ));
+      }
+
+      return CustomerPurchaseHistoryModel(
+        customerId: id,
+        customerName: cust["CustomerName"]?.toString() ?? "",
+        mobileNumber: cust["MobileNumber"]?.toString() ?? "",
+        gstin: cust["GSTIN"]?.toString(),
+        totalInvoices: invoices.length,
+        totalSpent: totalSpent,
+        firstVisitDateUtc: invoices.isNotEmpty ? invoices.last.invoiceDateUtc : null,
+        lastVisitDateUtc: invoices.isNotEmpty ? invoices.first.invoiceDateUtc : null,
+        invoices: invoices,
+      );
+    } catch (_) {
+      return null;
     }
   }
 
@@ -325,6 +465,11 @@ class CustomerRepository {
       final db = await _db.database;
       final batch = db.batch();
       for (final c in list) {
+        batch.delete(
+          DatabaseTables.localCustomer,
+          where: "MobileNumber = ? AND CustomerId != ?",
+          whereArgs: [c.mobileNumber, c.id],
+        );
         batch.insert(
           DatabaseTables.localCustomer,
           c.toSqlite(),
@@ -338,6 +483,11 @@ class CustomerRepository {
   Future<void> _cacheSingleCustomerLocally(CustomerModel customer) async {
     try {
       final db = await _db.database;
+      await db.delete(
+        DatabaseTables.localCustomer,
+        where: "MobileNumber = ? AND CustomerId != ?",
+        whereArgs: [customer.mobileNumber, customer.id],
+      );
       await db.insert(
         DatabaseTables.localCustomer,
         customer.toSqlite(),

@@ -10,11 +10,14 @@ class ApiEndpoints {
   static const String health = "/health";
   static const String ping = "/health/ping";
 
-  // Company & Shop Setup
+  // Applications, Company & Branch Setup
+  static const String applications = "/applications";
   static const String companySetup = "/company/setup";
+  static const String companiesAll = "/company/all";
   static const String companyProfile = "/company/profile";
   static const String companyConfiguration = "/company/configuration";
   static const String companyLogo = "/company/logo";
+  static const String branches = "/branches";
 
   // Authentication & Users
   static const String login = "/auth/login";

@@ -256,26 +256,9 @@ class GstRepository {
         message: response.message,
       );
     } catch (_) {
-      // Default fallback config
-      const config = GstConfigurationModel(
-        id: 1,
-        gstin: "33AAAAA0000A1Z5",
-        legalName: "LitePOS Tech Pvt Ltd",
-        tradeName: "LitePOS Cafe & Desserts",
-        stateName: "Tamil Nadu",
-        stateCode: "33",
-        isCompositionScheme: false,
-        defaultPricingIsTaxInclusive: true,
-        invoiceTermsAndConditions: "1. Goods once sold will not be taken back.",
-        invoiceHeader: "Welcome to LitePOS!",
-        invoiceFooter: "Thank you for your visit!",
-        showHsnSummaryOnReceipt: true,
-        showTaxBreakupOnReceipt: true,
-      );
       return ApiResponse<GstConfigurationModel>(
-        success: true,
-        message: "Loaded local GST configuration.",
-        data: config,
+        success: false,
+        message: "GST configuration unavailable offline.",
       );
     }
   }
@@ -452,26 +435,10 @@ class GstRepository {
       orderBy: "RatePercentage ASC",
     );
 
-    if (rows.isEmpty) {
-      // Return standard default slabs
-      final defaults = [
-        const TaxModel(id: 1, taxName: "Exempt 0%", ratePercentage: 0, cgstPercentage: 0, sgstPercentage: 0, igstPercentage: 0, isActive: true, isDefault: false, isTaxInclusiveDefault: true),
-        const TaxModel(id: 2, taxName: "GST 5%", ratePercentage: 5, cgstPercentage: 2.5, sgstPercentage: 2.5, igstPercentage: 5, isActive: true, isDefault: true, isTaxInclusiveDefault: true),
-        const TaxModel(id: 3, taxName: "GST 12%", ratePercentage: 12, cgstPercentage: 6, sgstPercentage: 6, igstPercentage: 12, isActive: true, isDefault: false, isTaxInclusiveDefault: true),
-        const TaxModel(id: 4, taxName: "GST 18%", ratePercentage: 18, cgstPercentage: 9, sgstPercentage: 9, igstPercentage: 18, isActive: true, isDefault: false, isTaxInclusiveDefault: true),
-        const TaxModel(id: 5, taxName: "GST 28%", ratePercentage: 28, cgstPercentage: 14, sgstPercentage: 14, igstPercentage: 28, isActive: true, isDefault: false, isTaxInclusiveDefault: true),
-      ];
-      return ApiResponse<List<TaxModel>>(
-        success: true,
-        message: "Default GST slabs loaded offline.",
-        data: defaults,
-      );
-    }
-
     final list = rows.map(TaxModel.fromSqlite).toList();
     return ApiResponse<List<TaxModel>>(
       success: true,
-      message: "Offline GST slabs loaded.",
+      message: list.isEmpty ? "No GST slabs found locally." : "Offline GST slabs loaded.",
       data: list,
     );
   }
@@ -498,24 +465,10 @@ class GstRepository {
       orderBy: "Code ASC",
     );
 
-    if (rows.isEmpty) {
-      final defaults = [
-        const HsnSacModel(id: 1, code: "2106", description: "Food preparations n.e.c (Sweets, snacks)", type: "HSN", defaultGstRate: 5, isActive: true),
-        const HsnSacModel(id: 2, code: "2202", description: "Waters and flavoured beverages", type: "HSN", defaultGstRate: 18, isActive: true),
-        const HsnSacModel(id: 3, code: "1905", description: "Bread, pastry, cakes, biscuits", type: "HSN", defaultGstRate: 5, isActive: true),
-        const HsnSacModel(id: 4, code: "9963", description: "Restaurant and food court catering services", type: "SAC", defaultGstRate: 5, isActive: true),
-      ];
-      return ApiResponse<List<HsnSacModel>>(
-        success: true,
-        message: "Default HSN codes loaded offline.",
-        data: defaults,
-      );
-    }
-
     final list = rows.map(HsnSacModel.fromSqlite).toList();
     return ApiResponse<List<HsnSacModel>>(
       success: true,
-      message: "Offline HSN codes loaded.",
+      message: list.isEmpty ? "No HSN codes found locally." : "Offline HSN codes loaded.",
       data: list,
     );
   }

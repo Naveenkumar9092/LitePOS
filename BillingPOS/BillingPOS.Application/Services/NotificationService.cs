@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Mail;
 using System.Text;
 using BillingPOS.Application.DTOs;
 using BillingPOS.Application.Interfaces;
@@ -22,9 +24,17 @@ public class NotificationService : INotificationService
     private readonly IRepository<SyncAuditLog> _syncRepository;
     private readonly IUnitOfWork _unitOfWork;
     private readonly IDateTimeService _dateTimeService;
+    private readonly ICurrentUserService? _currentUserService;
     private readonly IValidator<SendInvoiceNotificationDto> _sendValidator;
     private readonly IValidator<UpdateShopPreferenceDto> _updatePreferenceValidator;
     private readonly ILogger<NotificationService> _logger;
+    private readonly IHealthCheckService? _healthCheckService;
+
+    private bool IsSAdmin => string.Equals(_currentUserService?.Role, "SAdmin", StringComparison.OrdinalIgnoreCase);
+
+    private long? ResolveCompanyId() => (_currentUserService?.IsAuthenticated == true && !IsSAdmin) ? _currentUserService.CompanyId : null;
+
+    private long ResolveShopId() => (_currentUserService?.ShopId.HasValue == true && _currentUserService.ShopId.Value > 0) ? _currentUserService.ShopId.Value : 1;
 
     public NotificationService(
         IRepository<NotificationAuditLog> auditLogRepository,
@@ -39,7 +49,9 @@ public class NotificationService : INotificationService
         IDateTimeService dateTimeService,
         IValidator<SendInvoiceNotificationDto> sendValidator,
         IValidator<UpdateShopPreferenceDto> updatePreferenceValidator,
-        ILogger<NotificationService> logger)
+        ILogger<NotificationService> logger,
+        ICurrentUserService? currentUserService = null,
+        IHealthCheckService? healthCheckService = null)
     {
         _auditLogRepository = auditLogRepository;
         _preferenceRepository = preferenceRepository;
@@ -54,6 +66,8 @@ public class NotificationService : INotificationService
         _sendValidator = sendValidator;
         _updatePreferenceValidator = updatePreferenceValidator;
         _logger = logger;
+        _currentUserService = currentUserService;
+        _healthCheckService = healthCheckService;
     }
 
     public async Task<NotificationResultDto> SendInvoiceEmailAsync(SendInvoiceNotificationDto dto, CancellationToken cancellationToken = default)
@@ -62,17 +76,23 @@ public class NotificationService : INotificationService
         if (!validation.IsValid)
             throw new ValidationException(validation.Errors);
 
-        var invoice = await _invoiceRepository.Query()
+        var invQuery = _invoiceRepository.Query()
             .Include(i => i.Items)
             .Include(i => i.Payments)
             .Include(i => i.Customer)
-            .FirstOrDefaultAsync(i => i.Id == dto.InvoiceId, cancellationToken);
+            .Where(i => i.Id == dto.InvoiceId);
+
+        var companyId = ResolveCompanyId();
+        if (companyId.HasValue && companyId.Value > 0)
+            invQuery = invQuery.Where(i => i.CompanyId == companyId.Value);
+
+        var invoice = await invQuery.FirstOrDefaultAsync(cancellationToken);
 
         if (invoice == null)
             throw new KeyNotFoundException($"Invoice #{dto.InvoiceId} not found.");
 
-        var company = await _companyRepository.Query().FirstOrDefaultAsync(cancellationToken)
-                      ?? new Company { CompanyName = "LitePOS Cafe", LegalName = "LitePOS Retail Private Limited" };
+        var company = await _companyRepository.FirstOrDefaultAsync(c => c.Id == invoice.CompanyId, cancellationToken)
+                      ?? new Company { CompanyName = "LitePOS", LegalName = "LitePOS Retail" };
 
         var recipient = !string.IsNullOrWhiteSpace(dto.RecipientOverride)
             ? dto.RecipientOverride.Trim()
@@ -80,9 +100,54 @@ public class NotificationService : INotificationService
 
         var subject = $"Tax Invoice #{invoice.InvoiceNumber} from {company.CompanyName}";
         var body = ComposeEmailInvoiceHtml(company, invoice);
-        var messageId = $"EMAIL-MSG-{Guid.NewGuid():N}";
         var now = _dateTimeService.UtcNow;
 
+        var smtpHost = Environment.GetEnvironmentVariable("SMTP_HOST");
+        var smtpFrom = Environment.GetEnvironmentVariable("SMTP_FROM");
+        var smtpPort = int.TryParse(Environment.GetEnvironmentVariable("SMTP_PORT"), out var p) ? p : 587;
+        var smtpUser = Environment.GetEnvironmentVariable("SMTP_USER");
+        var smtpPass = Environment.GetEnvironmentVariable("SMTP_PASS");
+
+        if (string.IsNullOrWhiteSpace(smtpHost) || string.IsNullOrWhiteSpace(smtpFrom))
+        {
+            var notConfiguredLog = new NotificationAuditLog
+            {
+                InvoiceId = invoice.Id,
+                InvoiceNumber = invoice.InvoiceNumber,
+                Channel = NotificationChannel.Email,
+                Recipient = recipient,
+                Status = NotificationStatus.Failed,
+                SentAtUtc = now,
+                Subject = subject,
+                MessageBody = body,
+                FailureReason = "SMTP provider not configured (EmailSettings:SmtpHost / FromEmail)."
+            };
+            await _auditLogRepository.AddAsync(notConfiguredLog, cancellationToken);
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+            return new NotificationResultDto
+            {
+                Success = false,
+                Channel = NotificationChannel.Email,
+                Recipient = recipient,
+                InvoiceNumber = invoice.InvoiceNumber,
+                SentAtUtc = now,
+                Message = "Email provider is not configured on this server.",
+                PreviewSnippet = $"Subject: {subject} | Total: ₹{invoice.GrandTotal:F2}"
+            };
+        }
+
+        using var client = new SmtpClient(smtpHost, smtpPort)
+        {
+            EnableSsl = true,
+            Credentials = !string.IsNullOrWhiteSpace(smtpUser)
+                ? new NetworkCredential(smtpUser, smtpPass)
+                : CredentialCache.DefaultNetworkCredentials
+        };
+        using var mail = new MailMessage(smtpFrom, recipient, subject, body) { IsBodyHtml = true };
+        await client.SendMailAsync(mail, cancellationToken);
+
+        var messageId = $"SMTP-{Guid.NewGuid():N}";
         var auditLog = new NotificationAuditLog
         {
             InvoiceId = invoice.Id,
@@ -121,17 +186,23 @@ public class NotificationService : INotificationService
         if (!validation.IsValid)
             throw new ValidationException(validation.Errors);
 
-        var invoice = await _invoiceRepository.Query()
+        var waInvQuery = _invoiceRepository.Query()
             .Include(i => i.Items)
             .Include(i => i.Payments)
             .Include(i => i.Customer)
-            .FirstOrDefaultAsync(i => i.Id == dto.InvoiceId, cancellationToken);
+            .Where(i => i.Id == dto.InvoiceId);
+
+        var waCompanyId = ResolveCompanyId();
+        if (waCompanyId.HasValue && waCompanyId.Value > 0)
+            waInvQuery = waInvQuery.Where(i => i.CompanyId == waCompanyId.Value);
+
+        var invoice = await waInvQuery.FirstOrDefaultAsync(cancellationToken);
 
         if (invoice == null)
             throw new KeyNotFoundException($"Invoice #{dto.InvoiceId} not found.");
 
-        var company = await _companyRepository.Query().FirstOrDefaultAsync(cancellationToken)
-                      ?? new Company { CompanyName = "LitePOS Cafe", LegalName = "LitePOS Retail Private Limited" };
+        var company = await _companyRepository.FirstOrDefaultAsync(c => c.Id == invoice.CompanyId, cancellationToken)
+                      ?? new Company { CompanyName = "LitePOS", LegalName = "LitePOS Retail" };
 
         var recipient = !string.IsNullOrWhiteSpace(dto.RecipientOverride)
             ? dto.RecipientOverride.Trim()
@@ -140,9 +211,81 @@ public class NotificationService : INotificationService
                 : (!string.IsNullOrWhiteSpace(invoice.Customer?.MobileNumber) ? invoice.Customer.MobileNumber : "9876543210"));
 
         var messageBody = ComposeWhatsAppInvoiceMessage(company, invoice);
-        var messageId = $"WA-MSG-{Guid.NewGuid():N}";
         var now = _dateTimeService.UtcNow;
+        var waApiUrl = Environment.GetEnvironmentVariable("WHATSAPP_API_URL");
+        var waToken = Environment.GetEnvironmentVariable("WHATSAPP_ACCESS_TOKEN");
 
+        if (string.IsNullOrWhiteSpace(waApiUrl) || string.IsNullOrWhiteSpace(waToken))
+        {
+            var notConfiguredLog = new NotificationAuditLog
+            {
+                InvoiceId = invoice.Id,
+                InvoiceNumber = invoice.InvoiceNumber,
+                Channel = NotificationChannel.WhatsApp,
+                Recipient = recipient,
+                Status = NotificationStatus.Failed,
+                SentAtUtc = now,
+                Subject = $"WhatsApp Invoice #{invoice.InvoiceNumber}",
+                MessageBody = messageBody,
+                FailureReason = "WhatsApp Business API provider not configured (WhatsAppSettings:ApiUrl / AccessToken)."
+            };
+            await _auditLogRepository.AddAsync(notConfiguredLog, cancellationToken);
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+            return new NotificationResultDto
+            {
+                Success = false,
+                Channel = NotificationChannel.WhatsApp,
+                Recipient = recipient,
+                InvoiceNumber = invoice.InvoiceNumber,
+                SentAtUtc = now,
+                Message = "WhatsApp Business API provider is not configured on this server.",
+                PreviewSnippet = messageBody.Length > 100 ? messageBody[..100] + "..." : messageBody
+            };
+        }
+
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", waToken);
+        var waPayload = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            messaging_product = "whatsapp",
+            to = recipient,
+            type = "text",
+            text = new { body = messageBody }
+        });
+        using var content = new StringContent(waPayload, Encoding.UTF8, "application/json");
+        var waResponse = await http.PostAsync(waApiUrl, content, cancellationToken);
+        if (!waResponse.IsSuccessStatusCode)
+        {
+            var errBody = await waResponse.Content.ReadAsStringAsync(cancellationToken);
+            var failLog = new NotificationAuditLog
+            {
+                InvoiceId = invoice.Id,
+                InvoiceNumber = invoice.InvoiceNumber,
+                Channel = NotificationChannel.WhatsApp,
+                Recipient = recipient,
+                Status = NotificationStatus.Failed,
+                SentAtUtc = now,
+                Subject = $"WhatsApp Invoice #{invoice.InvoiceNumber}",
+                MessageBody = messageBody,
+                FailureReason = $"HTTP {(int)waResponse.StatusCode}: {errBody}"
+            };
+            await _auditLogRepository.AddAsync(failLog, cancellationToken);
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+            return new NotificationResultDto
+            {
+                Success = false,
+                Channel = NotificationChannel.WhatsApp,
+                Recipient = recipient,
+                InvoiceNumber = invoice.InvoiceNumber,
+                SentAtUtc = now,
+                Message = $"WhatsApp API error ({(int)waResponse.StatusCode}).",
+                PreviewSnippet = messageBody.Length > 100 ? messageBody[..100] + "..." : messageBody
+            };
+        }
+
+        var messageId = $"WA-{Guid.NewGuid():N}";
         var auditLog = new NotificationAuditLog
         {
             InvoiceId = invoice.Id,
@@ -181,6 +324,14 @@ public class NotificationService : INotificationService
         pageSize = Math.Clamp(pageSize, 1, 100);
 
         var query = _auditLogRepository.Query();
+        var companyId = ResolveCompanyId();
+        if (companyId.HasValue && companyId.Value > 0)
+        {
+            var companyInvoiceIds = _invoiceRepository.Query()
+                .Where(i => i.CompanyId == companyId.Value)
+                .Select(i => i.Id);
+            query = query.Where(x => companyInvoiceIds.Contains(x.InvoiceId));
+        }
         var total = await query.CountAsync(cancellationToken);
 
         var logs = await query
@@ -216,16 +367,26 @@ public class NotificationService : INotificationService
 
     public async Task<ShopPreferenceDto> GetShopPreferencesAsync(CancellationToken cancellationToken = default)
     {
-        var pref = await _preferenceRepository.Query().FirstOrDefaultAsync(cancellationToken);
+        var companyId = ResolveCompanyId();
+        var shopId = ResolveShopId();
+        var prefQuery = _preferenceRepository.Query().Where(p => p.ShopId == shopId);
+        if (companyId.HasValue && companyId.Value > 0)
+        {
+            prefQuery = prefQuery.Where(p => p.CompanyId == companyId.Value);
+        }
+
+        var pref = await prefQuery.FirstOrDefaultAsync(cancellationToken);
         if (pref == null)
         {
             pref = new ShopPreference
             {
-                ShopId = 1,
+                AppId = _currentUserService?.AppId ?? 1,
+                CompanyId = companyId ?? _currentUserService?.CompanyId,
+                ShopId = shopId,
                 EnableEmailInvoicing = true,
                 EnableWhatsAppInvoicing = true,
                 AutoSendInvoiceOnPayment = false,
-                ReceiptHeaderCustom = "Welcome to Our Cafe & Bakery",
+                ReceiptHeaderCustom = "Welcome",
                 ReceiptFooterCustom = "Thank you! Please visit again.",
                 DefaultGstRate = 5.0m,
                 EnableSoundAlerts = true,
@@ -245,13 +406,23 @@ public class NotificationService : INotificationService
             throw new ValidationException(validation.Errors);
 
         var isNew = false;
-        var pref = await _preferenceRepository.Query().FirstOrDefaultAsync(cancellationToken);
+        var companyId = ResolveCompanyId();
+        var shopId = ResolveShopId();
+        var prefQuery = _preferenceRepository.Query().Where(p => p.ShopId == shopId);
+        if (companyId.HasValue && companyId.Value > 0)
+        {
+            prefQuery = prefQuery.Where(p => p.CompanyId == companyId.Value);
+        }
+
+        var pref = await prefQuery.FirstOrDefaultAsync(cancellationToken);
         if (pref == null)
         {
             isNew = true;
             pref = new ShopPreference
             {
-                ShopId = 1,
+                AppId = _currentUserService?.AppId ?? 1,
+                CompanyId = companyId ?? _currentUserService?.CompanyId,
+                ShopId = shopId,
                 AppVersion = "1.0.0"
             };
         }
@@ -282,17 +453,55 @@ public class NotificationService : INotificationService
     public async Task<DatabaseBackupResultDto> CreateDatabaseBackupAsync(CancellationToken cancellationToken = default)
     {
         var now = _dateTimeService.UtcNow;
-        var timeStampStr = now.ToString("yyyyMMdd_HHmmss");
-        var fileName = $"LitePOS_Backup_{timeStampStr}.bak";
-        var backupPath = $@"C:\LitePOS\Backups\{fileName}";
+        var companyId = ResolveCompanyId();
+        var shopId = ResolveShopId();
+        var prefQuery = _preferenceRepository.Query().Where(p => p.ShopId == shopId);
+        if (companyId.HasValue && companyId.Value > 0)
+            prefQuery = prefQuery.Where(p => p.CompanyId == companyId.Value);
 
-        var pref = await _preferenceRepository.Query().FirstOrDefaultAsync(cancellationToken);
+        var pref = await prefQuery.FirstOrDefaultAsync(cancellationToken);
+        var backupDir = pref?.BackupDirectoryPath ?? Environment.GetEnvironmentVariable("BACKUP_DIRECTORY");
+
+        if (string.IsNullOrWhiteSpace(backupDir))
+        {
+            return new DatabaseBackupResultDto
+            {
+                BackupFileName = string.Empty,
+                BackupSizeBytes = 0,
+                CreatedAtUtc = now,
+                BackupLocation = string.Empty,
+                Status = "Not Configured",
+                Message = "Automated backup directory is not configured. Configure BackupDirectoryPath or use managed cloud database snapshots."
+            };
+        }
+
+        Directory.CreateDirectory(backupDir);
+        var timeStampStr = now.ToString("yyyyMMdd_HHmmss");
+        var fileName = $"LitePOS_Export_{timeStampStr}.json";
+        var backupPath = Path.Combine(backupDir, fileName);
+
+        var snapshot = new
+        {
+            ExportedAtUtc = now,
+            CompanyId = companyId ?? _currentUserService?.CompanyId,
+            ShopId = shopId,
+            InvoicesCount = await _invoiceRepository.Query().CountAsync(i => !companyId.HasValue || i.CompanyId == companyId.Value, cancellationToken),
+            ProductsCount = await _productRepository.Query().CountAsync(p => !companyId.HasValue || p.CompanyId == companyId.Value, cancellationToken),
+            CustomersCount = await _customerRepository.Query().CountAsync(c => !companyId.HasValue || c.CompanyId == companyId.Value, cancellationToken)
+        };
+        var json = System.Text.Json.JsonSerializer.Serialize(snapshot);
+        await File.WriteAllTextAsync(backupPath, json, cancellationToken);
+        var fileSize = new FileInfo(backupPath).Length;
+
         if (pref == null)
         {
             pref = new ShopPreference
             {
-                ShopId = 1,
+                AppId = _currentUserService?.AppId ?? 1,
+                CompanyId = companyId ?? _currentUserService?.CompanyId,
+                ShopId = shopId,
                 LastBackupUtc = now,
+                BackupDirectoryPath = backupDir,
                 AppVersion = "1.0.0"
             };
             await _preferenceRepository.AddAsync(pref, cancellationToken);
@@ -304,40 +513,61 @@ public class NotificationService : INotificationService
         }
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        _logger.LogInformation("Generated database backup snapshot: {BackupPath}", backupPath);
+        _logger.LogInformation("Generated verified tenant export snapshot: {BackupPath} ({Size} bytes)", backupPath, fileSize);
 
         return new DatabaseBackupResultDto
         {
             BackupFileName = fileName,
-            BackupSizeBytes = 1048576, // 1 MB snapshot
+            BackupSizeBytes = fileSize,
             CreatedAtUtc = now,
             BackupLocation = backupPath,
             Status = "Completed",
-            Message = $"Database backup snapshot '{fileName}' created successfully."
+            Message = $"Backup export '{fileName}' created ({fileSize} bytes)."
         };
     }
 
     public async Task<SystemInfoSummaryDto> GetSystemInfoAsync(CancellationToken cancellationToken = default)
     {
-        var totalInvoices = await _invoiceRepository.Query().CountAsync(cancellationToken);
-        var totalProducts = await _productRepository.Query().CountAsync(cancellationToken);
-        var totalCustomers = await _customerRepository.Query().CountAsync(cancellationToken);
-        var activePrinters = await _printerRepository.Query().CountAsync(p => p.IsActive, cancellationToken);
+        var companyId = ResolveCompanyId();
+        var invQuery = _invoiceRepository.Query();
+        var prodQuery = _productRepository.Query();
+        var custQuery = _customerRepository.Query();
+        var printerQuery = _printerRepository.Query().Where(p => p.IsActive);
+
+        if (companyId.HasValue && companyId.Value > 0)
+        {
+            invQuery = invQuery.Where(i => i.CompanyId == companyId.Value);
+            prodQuery = prodQuery.Where(p => p.CompanyId == companyId.Value);
+            custQuery = custQuery.Where(c => c.CompanyId == companyId.Value);
+            printerQuery = printerQuery.Where(p => p.CompanyId == companyId.Value);
+        }
+
+        var totalInvoices = await invQuery.CountAsync(cancellationToken);
+        var totalProducts = await prodQuery.CountAsync(cancellationToken);
+        var totalCustomers = await custQuery.CountAsync(cancellationToken);
+        var activePrinters = await printerQuery.CountAsync(cancellationToken);
 
         var lastSync = await _syncRepository.Query()
             .OrderByDescending(s => s.CompletedAtUtc)
             .Select(s => s.CompletedAtUtc)
             .FirstOrDefaultAsync(cancellationToken);
 
-        var pref = await _preferenceRepository.Query().FirstOrDefaultAsync(cancellationToken);
+        var shopId = ResolveShopId();
+        var pref = await _preferenceRepository.Query()
+            .Where(p => p.ShopId == shopId && (!companyId.HasValue || p.CompanyId == companyId.Value))
+            .FirstOrDefaultAsync(cancellationToken);
+
+        var health = _healthCheckService != null
+            ? await _healthCheckService.GetHealthStatusAsync(cancellationToken)
+            : null;
 
         return new SystemInfoSummaryDto
         {
             AppName = "LitePOS Billing Software",
-            AppVersion = "1.0.0",
-            Environment = "Production",
-            DatabaseEngine = "Microsoft SQL Server",
-            DatabaseConnected = true,
+            AppVersion = health?.Version ?? "1.0.0",
+            Environment = health?.Environment ?? Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") ?? "Production",
+            DatabaseEngine = health?.DatabaseProvider ?? "Unknown",
+            DatabaseConnected = health?.DatabaseConnected ?? false,
             TotalInvoices = totalInvoices,
             TotalProducts = totalProducts,
             TotalCustomers = totalCustomers,

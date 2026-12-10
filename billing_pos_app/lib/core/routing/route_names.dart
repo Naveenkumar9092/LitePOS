@@ -5,12 +5,14 @@ class RouteNames {
   // Dashboards
   static const String sadminDashboard = "/sadmin/dashboard";
   static const String sadminMonitoring = "/sadmin/monitoring";
+  static const String sadminPlatform = "/sadmin/platform";
   static const String adminDashboard = "/admin/dashboard";
   static const String cashierDashboard = "/cashier/dashboard";
 
   // Business Modules
   static const String companySetup = "/company-setup";
   static const String companyProfile = "/company-profile";
+  static const String branches = "/branches";
   static const String users = "/users";
   static const String products = "/products";
   static const String categories = "/categories";

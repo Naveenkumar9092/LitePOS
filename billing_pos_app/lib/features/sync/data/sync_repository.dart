@@ -22,6 +22,34 @@ class SyncRepository {
 
   SyncRepository(this._dioClient, this._db);
 
+  /// Enqueues an idempotent offline mutation into LocalSyncOutbox so it survives restarts
+  /// and retries cleanly when connectivity is restored.
+  static Future<void> enqueueOutbox(
+    AppDatabase appDb, {
+    required String entityType,
+    required String entityGuid,
+    required Map<String, dynamic> payload,
+    String? idempotencyKey,
+  }) async {
+    try {
+      final db = await appDb.database;
+      await db.insert(
+        DatabaseTables.localSyncOutbox,
+        {
+          "EventGuid": const Uuid().v4(),
+          "IdempotencyKey": idempotencyKey ?? "$entityType:$entityGuid",
+          "EntityType": entityType,
+          "EntityGuid": entityGuid,
+          "PayloadJson": jsonEncode(payload),
+          "SyncStatus": 1,
+          "RetryCount": 0,
+          "CreatedAtUTC": DateTime.now().toUtc().toIso8601String(),
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    } catch (_) {}
+  }
+
   Future<ApiResponse<DeviceStatusModel>> registerDevice({
     required String deviceId,
     required String deviceName,
@@ -346,21 +374,104 @@ class SyncRepository {
       // 2. Process pending PRODUCTS in outbox
       final pendingProds = await db.query(
         DatabaseTables.localSyncOutbox,
-        where: "EntityType = 'PRODUCT' AND SyncStatus = 1",
+        where: "EntityType IN ('PRODUCT', 'PRODUCT_UPDATE', 'CATEGORY_UPDATE', 'CATEGORY_DELETE', 'CUSTOMER', 'CUSTOMER_UPDATE', 'ORDER', 'ORDER_UPDATE', 'ORDER_CANCEL', 'PAYMENT') AND SyncStatus = 1",
+        orderBy: "OutboxId ASC",
       );
 
-      for (final prodRow in pendingProds) {
+      for (final row in pendingProds) {
+        final outboxId = row["OutboxId"];
+        final entityType = row["EntityType"] as String;
+        final retryCount = (row["RetryCount"] as num?)?.toInt() ?? 0;
         try {
-          final payload = jsonDecode(prodRow["PayloadJson"] as String) as Map<String, dynamic>;
-          final res = await _dioClient.post(ApiEndpoints.products, data: payload);
-          if (res.success && res.data != null) {
-            final serverId = (res.data["productId"] ?? res.data["id"] as num).toInt();
-            final clientGuid = prodRow["EntityGuid"] as String;
-            await db.update(DatabaseTables.localProduct, {"ProductId": serverId}, where: "ProductGuid = ?", whereArgs: [clientGuid]);
-            await db.update(DatabaseTables.localSyncOutbox, {"SyncStatus": 3}, where: "OutboxId = ?", whereArgs: [prodRow["OutboxId"]]);
-            totalSynced++;
+          final payload = jsonDecode(row["PayloadJson"] as String) as Map<String, dynamic>;
+          bool ok = false;
+
+          switch (entityType) {
+            case "PRODUCT":
+              final res = await _dioClient.post(ApiEndpoints.products, data: payload);
+              if (res.success && res.data != null) {
+                final serverId = (res.data["productId"] ?? res.data["id"] as num).toInt();
+                final clientGuid = row["EntityGuid"] as String;
+                await db.update(DatabaseTables.localProduct, {"ProductId": serverId}, where: "ProductGuid = ?", whereArgs: [clientGuid]);
+                ok = true;
+              }
+              break;
+            case "PRODUCT_UPDATE":
+              final prodId = payload["productId"] ?? payload["id"];
+              final res = await _dioClient.put("${ApiEndpoints.products}/$prodId", data: payload);
+              ok = res.success;
+              break;
+            case "CATEGORY_UPDATE":
+              final catId = payload["categoryId"] ?? payload["id"];
+              final res = await _dioClient.put("${ApiEndpoints.categories}/$catId", data: payload);
+              ok = res.success;
+              break;
+            case "CATEGORY_DELETE":
+              final catId = payload["categoryId"] ?? payload["id"];
+              final res = await _dioClient.delete("${ApiEndpoints.categories}/$catId");
+              ok = res.success;
+              break;
+            case "CUSTOMER":
+              final res = await _dioClient.post(ApiEndpoints.customers, data: payload);
+              if (res.success && res.data != null) {
+                final serverId = (res.data["customerId"] ?? res.data["id"] as num).toInt();
+                final clientGuid = row["EntityGuid"] as String;
+                await db.update(DatabaseTables.localCustomer, {"CustomerId": serverId}, where: "CustomerGuid = ?", whereArgs: [clientGuid]);
+                ok = true;
+              }
+              break;
+            case "CUSTOMER_UPDATE":
+              final custId = payload["customerId"] ?? payload["id"];
+              final res = await _dioClient.put("${ApiEndpoints.customers}/$custId", data: payload);
+              ok = res.success;
+              break;
+            case "ORDER":
+              final res = await _dioClient.post(ApiEndpoints.orders, data: payload);
+              ok = res.success;
+              break;
+            case "ORDER_UPDATE":
+              final orderId = payload["orderId"];
+              final res = await _dioClient.put("${ApiEndpoints.orders}/$orderId/status", data: payload);
+              ok = res.success;
+              break;
+            case "ORDER_CANCEL":
+              final orderId = payload["orderId"];
+              final res = await _dioClient.post("${ApiEndpoints.orders}/$orderId/cancel", data: payload);
+              ok = res.success;
+              break;
+            case "PAYMENT":
+              final res = await _dioClient.post(ApiEndpoints.payments, data: payload);
+              ok = res.success;
+              break;
           }
-        } catch (_) {}
+
+          if (ok) {
+            await db.update(DatabaseTables.localSyncOutbox, {"SyncStatus": 3}, where: "OutboxId = ?", whereArgs: [outboxId]);
+            totalSynced++;
+          } else {
+            final nextRetry = retryCount + 1;
+            await db.update(
+              DatabaseTables.localSyncOutbox,
+              {
+                "RetryCount": nextRetry,
+                "SyncStatus": nextRetry >= 5 ? 4 : 1,
+              },
+              where: "OutboxId = ?",
+              whereArgs: [outboxId],
+            );
+          }
+        } catch (e) {
+          final nextRetry = retryCount + 1;
+          await db.update(
+            DatabaseTables.localSyncOutbox,
+            {
+              "RetryCount": nextRetry,
+              "SyncStatus": nextRetry >= 5 ? 4 : 1,
+            },
+            where: "OutboxId = ?",
+            whereArgs: [outboxId],
+          );
+        }
       }
 
       // 3. Process pending INVOICES & CUSTOMERS via pushBatch

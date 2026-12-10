@@ -265,20 +265,38 @@ public class AuthService : IAuthService
         LogoutRequestDto request, 
         CancellationToken cancellationToken = default)
     {
+        long? userId = null;
         if (!string.IsNullOrWhiteSpace(request.RefreshToken))
         {
             var token = await _refreshTokenRepository.FirstOrDefaultAsync(
                 rt => rt.Token == request.RefreshToken, 
                 cancellationToken);
 
-            if (token != null && token.RevokedAtUtc == null)
+            if (token != null)
             {
-                token.RevokedAtUtc = DateTime.UtcNow;
-                _refreshTokenRepository.Update(token);
-                await _unitOfWork.SaveChangesAsync(cancellationToken);
+                userId = token.UserId;
+                if (token.RevokedAtUtc == null)
+                {
+                    token.RevokedAtUtc = DateTime.UtcNow;
+                    _refreshTokenRepository.Update(token);
+                }
             }
         }
 
+        if (userId.HasValue)
+        {
+            var activeSessions = await _sessionRepository.FindAsync(
+                s => s.UserId == userId.Value && !s.IsRevoked,
+                cancellationToken);
+            foreach (var session in activeSessions)
+            {
+                session.IsRevoked = true;
+                session.LastActivityAtUtc = DateTime.UtcNow;
+                _sessionRepository.Update(session);
+            }
+        }
+
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
         return ApiResponse<bool>.Ok(true, "Logged out successfully");
     }
 
@@ -328,10 +346,9 @@ public class AuthService : IAuthService
             u => u.Username.ToLower() == target || (u.Email != null && u.Email.ToLower() == target), 
             cancellationToken);
 
-        // Always return success message for security prevention of user enumeration
-        return ApiResponse<bool>.Ok(
-            true, 
-            "If an account with that username or email exists, reset instructions have been dispatched.");
+        // Do not fake email/OTP delivery when no SMTP/OTP provider is configured
+        return ApiResponse<bool>.Fail(
+            "Self-service password reset delivery is not configured on this server. Please contact your Company Admin or Super Admin to reset your password.");
     }
 
     private async Task<List<string>> GetPermissionsForRoleAsync(int roleId, string? roleName = null, CancellationToken cancellationToken = default)

@@ -52,6 +52,7 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
 
     if (isSAdmin) {
       if (location.startsWith("/sadmin/monitoring")) return 1;
+      if (location.startsWith("/sadmin/platform")) return 6;
       if (location.startsWith("/sadmin")) return 0;
       if (location.startsWith("/users")) return 2;
       if (location.startsWith("/sync")) return 3;
@@ -74,6 +75,7 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
     if (location.startsWith("/hardware")) return 9;
     if (location.startsWith("/notifications")) return 10;
     if (location.startsWith("/company")) return 11;
+    if (location.startsWith("/branches")) return 12;
     return 0;
   }
 
@@ -122,6 +124,9 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
         case 5:
           context.go(RouteNames.notifications);
           break;
+        case 6:
+          context.go(RouteNames.sadminPlatform);
+          break;
       }
       return;
     }
@@ -163,6 +168,9 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
       case 11:
         context.go(RouteNames.companyProfile);
         break;
+      case 12:
+        context.go(RouteNames.branches);
+        break;
     }
   }
 
@@ -197,6 +205,11 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
         label: "System Alerts",
         icon: Icons.notifications_active_outlined,
         selectedIcon: Icons.notifications_active_rounded,
+      ),
+      _NavItem(
+        label: "Apps & Companies",
+        icon: Icons.apps_outlined,
+        selectedIcon: Icons.apps_rounded,
       ),
     ];
   }
@@ -263,6 +276,11 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
         label: "Shop Setup",
         icon: Icons.settings_outlined,
         selectedIcon: Icons.settings_rounded,
+      ),
+      _NavItem(
+        label: "Branches",
+        icon: Icons.storefront_outlined,
+        selectedIcon: Icons.storefront_rounded,
       ),
     ];
   }

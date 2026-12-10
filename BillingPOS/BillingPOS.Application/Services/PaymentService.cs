@@ -263,6 +263,28 @@ public class PaymentService : IPaymentService
             var authorizedBy = !string.IsNullOrWhiteSpace(dto.AuthorizedBy) ? dto.AuthorizedBy.Trim() : (_currentUserService.Username ?? "Admin");
             var processedBy = _currentUserService.Username ?? "Cashier";
 
+            // Resolve original payment mode instead of hardcoding Cash
+            var refundPaymentMode = PaymentMode.Cash;
+            if (dto.PaymentId.HasValue && dto.PaymentId.Value > 0)
+            {
+                var origPay = await _paymentRepository.GetByIdAsync(dto.PaymentId.Value, cancellationToken);
+                if (origPay != null && origPay.InvoiceId == invoice.Id)
+                {
+                    refundPaymentMode = origPay.PaymentMode;
+                }
+            }
+            else
+            {
+                var latestPay = await _paymentRepository.Query()
+                    .Where(p => p.InvoiceId == invoice.Id && p.Amount > 0)
+                    .OrderByDescending(p => p.CreatedAtUtc)
+                    .FirstOrDefaultAsync(cancellationToken);
+                if (latestPay != null)
+                {
+                    refundPaymentMode = latestPay.PaymentMode;
+                }
+            }
+
             // Record Refund audit entry
             var refund = new Refund
             {
@@ -270,7 +292,7 @@ public class PaymentService : IPaymentService
                 InvoiceId = invoice.Id,
                 PaymentId = dto.PaymentId,
                 Amount = dto.Amount,
-                PaymentMode = PaymentMode.Cash,
+                PaymentMode = refundPaymentMode,
                 Reason = dto.Reason.Trim(),
                 AuthorizedBy = authorizedBy,
                 ProcessedBy = processedBy,
@@ -283,8 +305,8 @@ public class PaymentService : IPaymentService
             {
                 PaymentGuid = Guid.NewGuid(),
                 InvoiceId = invoice.Id,
-                PaymentMode = PaymentMode.Cash,
-                PaymentModeName = "Refund",
+                PaymentMode = refundPaymentMode,
+                PaymentModeName = $"Refund ({refundPaymentMode})",
                 Amount = -dto.Amount,
                 TransactionReference = $"REFUND: {dto.Reason.Trim()} (Auth: {authorizedBy})",
                 PaymentStatus = PaymentStatus.Refunded,
@@ -456,9 +478,17 @@ public class PaymentService : IPaymentService
             var netCollected = cashCollected + upiCollected + cardCollected - totalRefunds;
             var totalTransactions = payments.Count(p => p.Amount > 0);
 
-            // Active or latest register session
-            var session = await _cashRegisterRepository.Query()
-                .Where(c => c.OpeningTimeUtc >= targetDate && c.OpeningTimeUtc < nextDate)
+            // Active or latest register session scoped to branch
+            var sessionQuery = _cashRegisterRepository.Query()
+                .Where(c => c.OpeningTimeUtc >= targetDate && c.OpeningTimeUtc < nextDate);
+
+            if (_currentUserService.ShopId.HasValue && _currentUserService.ShopId.Value > 0)
+            {
+                var sid = _currentUserService.ShopId.Value;
+                sessionQuery = sessionQuery.Where(c => c.ShopId == sid);
+            }
+
+            var session = await sessionQuery
                 .OrderByDescending(c => c.OpeningTimeUtc)
                 .FirstOrDefaultAsync(cancellationToken);
 
@@ -505,22 +535,41 @@ public class PaymentService : IPaymentService
                 return ApiResponse<CashRegisterSessionDto>.FailureResult("Validation failed.", errors);
             }
 
+            var shopId = _currentUserService.ShopId ?? 0;
+            long cashierId;
+            if (_currentUserService.IsAuthenticated)
+            {
+                if (shopId <= 0)
+                {
+                    return ApiResponse<CashRegisterSessionDto>.FailureResult("Authenticated branch context is required to open a cash register.");
+                }
+                if (!_currentUserService.UserId.HasValue || _currentUserService.UserId.Value <= 0)
+                {
+                    return ApiResponse<CashRegisterSessionDto>.FailureResult("Authenticated user context is required.");
+                }
+                cashierId = _currentUserService.UserId.Value;
+            }
+            else
+            {
+                if (shopId <= 0) shopId = 1;
+                cashierId = _currentUserService.UserId ?? 1;
+            }
+
             var openSession = await _cashRegisterRepository.Query()
-                .FirstOrDefaultAsync(c => c.IsOpen, cancellationToken);
+                .FirstOrDefaultAsync(c => c.IsOpen && c.ShopId == shopId, cancellationToken);
 
             if (openSession != null)
             {
-                return ApiResponse<CashRegisterSessionDto>.FailureResult("A cash register session is already open.");
+                return ApiResponse<CashRegisterSessionDto>.FailureResult("A cash register session is already open for this branch.");
             }
 
             var cashierUsername = _currentUserService.Username ?? "Cashier";
-            var cashierId = _currentUserService.UserId ?? 1;
-            var deviceId = !string.IsNullOrWhiteSpace(dto.DeviceId) ? dto.DeviceId.Trim() : "POS-TERMINAL-01";
+            var deviceId = !string.IsNullOrWhiteSpace(dto.DeviceId) ? dto.DeviceId.Trim() : (_currentUserService.DeviceId ?? "POS-TERMINAL-01");
 
             var register = new CashRegister
             {
                 SessionGuid = Guid.NewGuid(),
-                ShopId = 1,
+                ShopId = shopId,
                 CashierId = cashierId,
                 CashierUsername = cashierUsername,
                 DeviceId = deviceId,
@@ -557,17 +606,29 @@ public class PaymentService : IPaymentService
                 return ApiResponse<CashRegisterSessionDto>.FailureResult("Validation failed.", errors);
             }
 
-            var session = await _cashRegisterRepository.Query()
-                .FirstOrDefaultAsync(c => c.IsOpen, cancellationToken);
+            var shopId = _currentUserService.ShopId ?? 0;
+            var sessionQuery = _cashRegisterRepository.Query().Where(c => c.IsOpen);
+            if (shopId > 0)
+            {
+                sessionQuery = sessionQuery.Where(c => c.ShopId == shopId);
+            }
+            if (string.Equals(_currentUserService.Role, RoleConstants.Cashier, StringComparison.OrdinalIgnoreCase) && _currentUserService.UserId.HasValue)
+            {
+                var uid = _currentUserService.UserId.Value;
+                sessionQuery = sessionQuery.Where(c => c.CashierId == uid);
+            }
+
+            var session = await sessionQuery.FirstOrDefaultAsync(cancellationToken);
 
             if (session == null)
             {
                 return ApiResponse<CashRegisterSessionDto>.FailureResult("No open cash register session found.");
             }
 
-            // Calculate cash collected since session opened
+            // Calculate cash collected since session opened, scoped to session's branch
             var payments = await _paymentRepository.Query()
-                .Where(p => p.CreatedAtUtc >= session.OpeningTimeUtc)
+                .Include(p => p.Invoice)
+                .Where(p => p.CreatedAtUtc >= session.OpeningTimeUtc && p.Invoice.ShopId == session.ShopId)
                 .ToListAsync(cancellationToken);
 
             var cashCollected = payments.Where(p => p.PaymentMode == PaymentMode.Cash && p.Amount > 0).Sum(p => p.Amount);

@@ -11,32 +11,13 @@ class OfflineDataSeeder {
     } catch (_) {}
   }
 
-  /// Removes all legacy static/dummy mock data from local SQLite
+  /// Removes ONLY explicitly identified legacy demo records ("Pooja") without
+  /// touching real user business transactions, products, categories, or sync outbox.
   static Future<void> cleanLegacyDummyData(Database db) async {
     try {
-      // 1. Wipe all dummy products and categories
-      await db.delete(DatabaseTables.localProduct);
-      await db.delete(DatabaseTables.localCategory);
-
-      // 2. Wipe dummy customers
-      await db.delete(DatabaseTables.localCustomer);
-
-      // 3. Wipe dummy transactions & billing records
-      await db.delete(DatabaseTables.localInvoiceDetail);
-      await db.delete(DatabaseTables.localInvoice);
-      await db.delete(DatabaseTables.localOrderDetail);
-      await db.delete(DatabaseTables.localOrder);
-      await db.delete(DatabaseTables.localPayment);
-      await db.delete(DatabaseTables.localCreditNote);
-      await db.delete(DatabaseTables.localSyncOutbox);
-      await db.delete(DatabaseTables.localSyncLog);
-
-      // 4. Wipe dummy company, shop, and GST configs that used "Pooja"
       await db.delete(DatabaseTables.localCompany, where: "CompanyName LIKE '%Pooja%'");
       await db.delete(DatabaseTables.localShop, where: "ShopName LIKE '%Pooja%'");
       await db.delete(DatabaseTables.localGstConfig, where: "TradeName LIKE '%Pooja%' OR LegalName LIKE '%Pooja%'");
-
-      // 5. Delete pre-seeded dummy admin and cashier (Admin/Cashier must be created dynamically)
       await db.delete(
         DatabaseTables.localUser,
         where: "Username IN ('admin', 'cashier') AND (FullName LIKE '%Shop%' OR FullName LIKE '%Billing%')",

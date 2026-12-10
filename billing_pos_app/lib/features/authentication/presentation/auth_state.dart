@@ -1,7 +1,11 @@
+import "package:flutter/foundation.dart";
 import "package:flutter_riverpod/flutter_riverpod.dart";
 import "../../company/data/company_repository.dart";
 import "../data/auth_repository.dart";
 import "../models/user_model.dart";
+
+/// Global auth user listenable consumed by GoRouter redirect guards.
+final ValueNotifier<UserModel?> currentAuthUserNotifier = ValueNotifier<UserModel?>(null);
 
 final authRepositoryProvider = Provider<AuthRepository>((ref) {
   final dioClient = ref.watch(dioClientProvider);
@@ -59,6 +63,9 @@ class AuthNotifier extends StateNotifier<AuthState> {
                 )
               : const AuthState(),
         ) {
+    if (initialUser != null) {
+      currentAuthUserNotifier.value = initialUser;
+    }
     checkInitialAuth();
   }
 
@@ -69,6 +76,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
         // Super Administrator strictly requires an active internet connection
         final online = await _repository.isOnline();
         if (!online) {
+          currentAuthUserNotifier.value = null;
           state = state.copyWith(
             isAuthenticated: false,
             user: null,
@@ -77,6 +85,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
           return;
         }
       }
+      currentAuthUserNotifier.value = cached;
       state = state.copyWith(
         isAuthenticated: true,
         user: cached,
@@ -92,6 +101,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
         password: password,
         forceOffline: forceOffline,
       );
+      currentAuthUserNotifier.value = authResponse.user;
       state = state.copyWith(
         isLoading: false,
         isAuthenticated: true,
@@ -111,6 +121,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
   Future<void> logout() async {
     // Immediately clear auth state so any route/auto-login checks see unauthenticated
+    currentAuthUserNotifier.value = null;
     state = const AuthState();
     await _repository.logout();
   }

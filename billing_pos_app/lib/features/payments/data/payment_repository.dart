@@ -5,6 +5,7 @@ import "package:billing_pos_app/core/database/app_database.dart";
 import "package:billing_pos_app/core/database/database_tables.dart";
 import "package:billing_pos_app/core/network/api_response.dart";
 import "package:billing_pos_app/core/network/dio_client.dart";
+import "package:billing_pos_app/features/sync/data/sync_repository.dart";
 import "../models/payment_models.dart";
 
 class PaymentRepository {
@@ -18,8 +19,14 @@ class PaymentRepository {
     // 1. FAST LOCAL-FIRST: Save payment in SQLite immediately (< 2ms)
     final offlinePayment = await _createOfflinePayment(request);
 
-    // 2. Next: sync with Online DB in background
+    // 2. Next: sync with Online DB in background (with outbox fallback)
     if (offlinePayment.success && offlinePayment.data != null) {
+      await SyncRepository.enqueueOutbox(
+        _db,
+        entityType: "PAYMENT",
+        entityGuid: offlinePayment.data!.paymentGuid,
+        payload: request.toJson(),
+      );
       unawaited(_syncPaymentInBackground(offlinePayment.data!, request));
     }
 

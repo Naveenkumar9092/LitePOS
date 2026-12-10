@@ -21,7 +21,8 @@ public class JwtTokenService : IJwtTokenService
     public JwtTokenService(IConfiguration configuration)
     {
         _configuration = configuration;
-        _secret = configuration["JwtSettings:Secret"] ?? "SuperSecretKeyForLitePOSBillingAppProductionGrade1234567890!";
+        _secret = Environment.GetEnvironmentVariable("JWT_SECRET") ?? configuration["JwtSettings:Secret"]
+            ?? throw new InvalidOperationException("JwtSettings:Secret (or JWT_SECRET environment variable) must be configured.");
         _issuer = configuration["JwtSettings:Issuer"] ?? "LitePOS.Api";
         _audience = configuration["JwtSettings:Audience"] ?? "LitePOS.Client";
         _accessTokenExpirationMinutes = int.TryParse(configuration["JwtSettings:AccessTokenExpirationMinutes"], out int exp) ? exp : 60;

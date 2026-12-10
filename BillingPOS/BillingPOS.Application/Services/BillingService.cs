@@ -354,24 +354,46 @@ public class BillingService : IBillingService
                 return ApiResponse<InvoiceDto>.FailureResult("Validation failed.", errors);
             }
 
-            var company = await _companyRepository.Query().FirstOrDefaultAsync(cancellationToken);
-            var shop = await _shopRepository.Query().FirstOrDefaultAsync(cancellationToken);
-            if (company == null || shop == null)
+            var companyId = _currentUserService.CompanyId ?? 0;
+            if (companyId <= 0)
             {
-                return ApiResponse<InvoiceDto>.FailureResult("Shop setup is required before holding bills.");
+                return ApiResponse<InvoiceDto>.FailureResult("Authenticated company context is required.");
             }
 
-            long cashierId = _currentUserService.UserId ?? 1;
-            var deviceId = !string.IsNullOrWhiteSpace(dto.DeviceId) ? dto.DeviceId.Trim() : "POS-TERMINAL-01";
+            var company = await _companyRepository.FirstOrDefaultAsync(c => c.Id == companyId && c.IsActive, cancellationToken);
+            Shop? shop = null;
+            if (_currentUserService.ShopId.HasValue && _currentUserService.ShopId.Value > 0)
+            {
+                var sid = _currentUserService.ShopId.Value;
+                shop = await _shopRepository.FirstOrDefaultAsync(s => s.Id == sid && s.CompanyId == companyId && s.IsActive, cancellationToken);
+            }
+            else
+            {
+                shop = await _shopRepository.FirstOrDefaultAsync(s => s.CompanyId == companyId && s.IsActive && s.IsDefault, cancellationToken)
+                       ?? await _shopRepository.FirstOrDefaultAsync(s => s.CompanyId == companyId && s.IsActive, cancellationToken);
+            }
+
+            if (company == null || shop == null)
+            {
+                return ApiResponse<InvoiceDto>.FailureResult("Active company/branch setup is required before holding bills.");
+            }
+
+            if (!_currentUserService.UserId.HasValue || _currentUserService.UserId.Value <= 0)
+            {
+                return ApiResponse<InvoiceDto>.FailureResult("Authenticated user context is required.");
+            }
+
+            long cashierId = _currentUserService.UserId.Value;
+            var deviceId = !string.IsNullOrWhiteSpace(dto.DeviceId) ? dto.DeviceId.Trim() : (_currentUserService.DeviceId ?? "POS-TERMINAL-01");
 
             var today = _dateTimeService.UtcNow.Date;
             var todayCount = await _invoiceRepository.Query()
-                .CountAsync(i => i.CreatedAtUtc >= today, cancellationToken);
+                .CountAsync(i => i.CompanyId == company.Id && i.CreatedAtUtc >= today, cancellationToken);
             var invoiceNumber = $"HOLD-{_dateTimeService.UtcNow:yyyyMMdd}-{(todayCount + 1):D4}";
 
             var productIds = dto.Items.Select(i => i.ProductId).Distinct().ToList();
             var products = await _productRepository.Query()
-                .Where(p => productIds.Contains(p.Id))
+                .Where(p => p.CompanyId == company.Id && productIds.Contains(p.Id))
                 .ToDictionaryAsync(p => p.Id, cancellationToken);
 
             decimal subTotal = 0;

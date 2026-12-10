@@ -236,6 +236,36 @@ class DashboardRepository {
 
       final recentTx = await _getLocalRecentTransactions(limit: 5);
 
+      // Compute actual hourly and daily buckets from local SQLite invoices (no synthetic ratios)
+      final hourlyRows = await db.rawQuery(
+        "SELECT substr(InvoiceDateUTC, 12, 2) as Hr, SUM(GrandTotal) as Amt, COUNT(*) as Cnt "
+        "FROM ${DatabaseTables.localInvoice} "
+        "WHERE InvoiceStatus != 3 AND InvoiceStatus != 4 "
+        "GROUP BY Hr ORDER BY Hr ASC",
+      );
+      final hourlyTrend = hourlyRows.map((r) {
+        final hr = (r["Hr"]?.toString() ?? "00").padLeft(2, "0");
+        return SalesGraphPointModel(
+          label: "$hr:00",
+          amount: (r["Amt"] as num?)?.toDouble() ?? 0.0,
+          invoiceCount: (r["Cnt"] as num?)?.toInt() ?? 0,
+        );
+      }).toList();
+
+      final dailyRows = await db.rawQuery(
+        "SELECT substr(InvoiceDateUTC, 1, 10) as Day, SUM(GrandTotal) as Amt, COUNT(*) as Cnt "
+        "FROM ${DatabaseTables.localInvoice} "
+        "WHERE InvoiceStatus != 3 AND InvoiceStatus != 4 "
+        "GROUP BY Day ORDER BY Day DESC LIMIT 7",
+      );
+      final dailyTrend = dailyRows.reversed.map((r) {
+        return SalesGraphPointModel(
+          label: r["Day"]?.toString() ?? "",
+          amount: (r["Amt"] as num?)?.toDouble() ?? 0.0,
+          invoiceCount: (r["Cnt"] as num?)?.toInt() ?? 0,
+        );
+      }).toList();
+
       return AdminDashboardModel(
         salesSummary: SalesSummaryModel(
           totalSales: totalSales,
@@ -258,17 +288,8 @@ class DashboardRepository {
         totalCustomers: customerCount,
         completedOrders: invoiceCount,
         cancelledOrders: 0,
-        dailySalesTrend: [
-          SalesGraphPointModel(label: "10:00", amount: totalSales * 0.2, invoiceCount: 2),
-          SalesGraphPointModel(label: "12:00", amount: totalSales * 0.35, invoiceCount: 4),
-          SalesGraphPointModel(label: "15:00", amount: totalSales * 0.25, invoiceCount: 3),
-          SalesGraphPointModel(label: "18:00", amount: totalSales * 0.2, invoiceCount: 2),
-        ],
-        monthlySalesTrend: [
-          SalesGraphPointModel(label: "Day 1", amount: totalSales * 0.6, invoiceCount: 5),
-          SalesGraphPointModel(label: "Day 2", amount: totalSales * 0.8, invoiceCount: 7),
-          SalesGraphPointModel(label: "Day 3", amount: totalSales, invoiceCount: invoiceCount),
-        ],
+        dailySalesTrend: hourlyTrend,
+        monthlySalesTrend: dailyTrend,
         cashierBreakdown: [
           CashierSalesModel(
             cashierId: 1,

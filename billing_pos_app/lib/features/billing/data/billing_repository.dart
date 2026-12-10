@@ -6,14 +6,16 @@ import "package:billing_pos_app/core/constants/api_endpoints.dart";
 import "package:billing_pos_app/core/database/app_database.dart";
 import "package:billing_pos_app/core/database/database_tables.dart";
 import "package:billing_pos_app/core/network/dio_client.dart";
+import "package:billing_pos_app/core/storage/storage_service.dart";
 import "../models/billing_invoice_model.dart";
 import "../models/cart_item_model.dart";
 
 class BillingRepository {
   final DioClient _dioClient;
   final AppDatabase _db;
+  final IStorageService? _storageService;
 
-  BillingRepository(this._dioClient, this._db);
+  BillingRepository(this._dioClient, this._db, [this._storageService]);
 
   /// Offline-First: Stores in Local SQLite first (< 5ms), returns immediately to UI,
   /// then triggers background cloud sync asynchronously without slowing down checkout.
@@ -612,13 +614,35 @@ class BillingRepository {
     final grandTotal = taxable + totalTax;
     final balance = (grandTotal - paidAmount) > 0 ? (grandTotal - paidAmount) : 0.0;
 
+    int companyId = 1;
+    int shopId = 1;
+    int cashierId = 1;
+    String cashierName = "Cashier";
+    String companyName = "LitePOS";
+    String shopName = "Main Branch";
+
+    if (_storageService != null) {
+      try {
+        final userJson = await _storageService.read("current_user_json");
+        if (userJson != null && userJson.isNotEmpty) {
+          final userMap = jsonDecode(userJson) as Map<String, dynamic>;
+          companyId = (userMap["companyId"] as num?)?.toInt() ?? companyId;
+          shopId = (userMap["shopId"] as num?)?.toInt() ?? shopId;
+          cashierId = (userMap["userId"] as num?)?.toInt() ?? cashierId;
+          cashierName = userMap["fullName"]?.toString() ?? userMap["username"]?.toString() ?? cashierName;
+          companyName = userMap["companyName"]?.toString() ?? companyName;
+          shopName = userMap["shopName"]?.toString() ?? shopName;
+        }
+      } catch (_) {}
+    }
+
     final invoiceMap = {
       "InvoiceGuid": invoiceGuid,
       "InvoiceNumber": invoiceNumber,
-      "CompanyId": 1,
-      "ShopId": 1,
+      "CompanyId": companyId,
+      "ShopId": shopId,
       "CustomerId": customerId,
-      "CashierId": 1,
+      "CashierId": cashierId,
       "DeviceId": deviceId ?? "POS-TERMINAL-01",
       "InvoiceDateUTC": now.toIso8601String(),
       "SubTotal": subTotal,
@@ -731,13 +755,13 @@ class BillingRepository {
       invoiceId: invoiceId,
       invoiceGuid: invoiceGuid,
       invoiceNumber: invoiceNumber,
-      companyId: 1,
-      companyName: "LitePOS Cafe",
-      shopId: 1,
-      shopName: "Main Branch",
+      companyId: companyId,
+      companyName: companyName,
+      shopId: shopId,
+      shopName: shopName,
       customerId: customerId,
-      cashierId: 1,
-      cashierName: "Cashier",
+      cashierId: cashierId,
+      cashierName: cashierName,
       deviceId: deviceId ?? "POS-TERMINAL-01",
       invoiceDateUtc: now,
       subTotal: subTotal,

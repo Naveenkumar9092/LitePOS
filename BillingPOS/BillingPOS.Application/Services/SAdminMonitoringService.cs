@@ -2,6 +2,7 @@ using BillingPOS.Application.DTOs;
 using BillingPOS.Application.Interfaces;
 using BillingPOS.Domain.Constants;
 using BillingPOS.Domain.Entities;
+using BillingPOS.Domain.Enums;
 using BillingPOS.Domain.Interfaces;
 using Microsoft.EntityFrameworkCore;
 
@@ -22,6 +23,7 @@ public class SAdminMonitoringService : ISAdminMonitoringService
     private readonly IApiTelemetryTracker _telemetryTracker;
     private readonly ICurrentUserService _currentUserService;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IBackgroundJobStatusTracker? _jobTracker;
     private static readonly DateTime ProcessStartUtc = DateTime.UtcNow;
 
     public SAdminMonitoringService(
@@ -37,7 +39,8 @@ public class SAdminMonitoringService : ISAdminMonitoringService
         IHealthCheckService healthCheckService,
         IApiTelemetryTracker telemetryTracker,
         ICurrentUserService currentUserService,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork,
+        IBackgroundJobStatusTracker? jobTracker = null)
     {
         _appRepository = appRepository;
         _companyRepository = companyRepository;
@@ -52,6 +55,7 @@ public class SAdminMonitoringService : ISAdminMonitoringService
         _telemetryTracker = telemetryTracker;
         _currentUserService = currentUserService;
         _unitOfWork = unitOfWork;
+        _jobTracker = jobTracker;
     }
 
     public async Task<ApiResponse<SAdminPlatformMonitoringOverviewDto>> GetOverviewAsync(CancellationToken cancellationToken = default)
@@ -119,11 +123,14 @@ public class SAdminMonitoringService : ISAdminMonitoringService
             .OrderByDescending(d => d.LastSyncTimeUtc)
             .FirstOrDefault()?.LastSyncTimeUtc;
 
+        var pendingInvoices = await _unitOfWork.Repository<Invoice>().Query().AsNoTracking()
+            .CountAsync(i => i.SyncStatus == SyncStatus.Pending, cancellationToken);
+
         var syncMonitoring = new SyncMonitoringDto(
             TotalDevices: devices.Count,
             OnlineDevices: devices.Count(d => d.IsOnline),
             OfflineDevices: devices.Count(d => !d.IsOnline),
-            PendingSyncCount: 0,
+            PendingSyncCount: pendingInvoices,
             FailedSyncCount: devices.Sum(d => d.SyncFailuresCount),
             LastSuccessfulSyncUtc: lastSuccessSync,
             Devices: devices.Select(d => new DeviceStatusDto(
@@ -164,7 +171,7 @@ public class SAdminMonitoringService : ISAdminMonitoringService
             Uptime: $"{(int)uptime.TotalHours}h {uptime.Minutes}m",
             ServerTimeUtc: health.ServerTimeUtc,
             LastBackupUtc: lastBackup,
-            BackgroundJobStatus: "Operational",
+            BackgroundJobStatus: _jobTracker?.GetSnapshot().Status ?? "Not Configured",
             Alerts: alerts
         );
 

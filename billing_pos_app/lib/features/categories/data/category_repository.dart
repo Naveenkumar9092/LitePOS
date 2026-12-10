@@ -6,6 +6,7 @@ import "../../../core/constants/api_endpoints.dart";
 import "../../../core/database/app_database.dart";
 import "../../../core/database/database_tables.dart";
 import "../../../core/network/dio_client.dart";
+import "../../sync/data/sync_repository.dart";
 import "../models/category_model.dart";
 
 class CategoryRepository {
@@ -215,6 +216,20 @@ class CategoryRepository {
       createdAtUtc: DateTime.now().toUtc(),
     );
 
+    await SyncRepository.enqueueOutbox(
+      _db,
+      entityType: "CATEGORY_UPDATE",
+      entityGuid: "cat-$id",
+      payload: {
+        "categoryId": id,
+        "categoryName": name,
+        "description": description,
+        "categoryImageStorageKey": imageKey,
+        "displayOrder": displayOrder,
+        "isActive": isActive,
+      },
+    );
+
     // 2. Next: sync with Online DB in background
     unawaited(() async {
       try {
@@ -293,6 +308,13 @@ class CategoryRepository {
       DatabaseTables.localCategory,
       where: "CategoryId = ?",
       whereArgs: [id],
+    );
+
+    await SyncRepository.enqueueOutbox(
+      _db,
+      entityType: "CATEGORY_DELETE",
+      entityGuid: "cat-del-$id",
+      payload: {"categoryId": id},
     );
 
     // 2. Next: sync with Online DB in background

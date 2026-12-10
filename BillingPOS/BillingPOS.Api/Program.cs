@@ -1,5 +1,6 @@
 using BillingPOS.Api.Configuration;
 using BillingPOS.Api.Middleware;
+using BillingPOS.Api.Services;
 using BillingPOS.Application;
 using BillingPOS.Application.Interfaces;
 using BillingPOS.Infrastructure;
@@ -62,6 +63,7 @@ builder.Services.AddCustomAuthentication(builder.Configuration);
 builder.Services.AddCustomApiVersioning();
 builder.Services.AddCustomSwagger();
 builder.Services.AddCustomRateLimiting();
+builder.Services.AddHostedService<PlatformBackgroundJobService>();
 builder.Services.AddResponseCompression(options =>
 {
     options.EnableForHttps = true;
@@ -74,16 +76,30 @@ builder.Services.AddControllers()
         options.JsonSerializerOptions.DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull;
     });
 
-// Configure CORS
+// Configure CORS from appsettings CorsOrigins (never allow arbitrary origins with credentials)
+var corsOrigins = builder.Configuration.GetSection("CorsOrigins").Get<string[]>() ?? Array.Empty<string>();
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("CorsPolicy", policy =>
     {
-        policy.AllowAnyHeader()
-              .AllowAnyMethod()
-              .AllowCredentials()
-              .SetIsOriginAllowed(_ => true)
-              .SetPreflightMaxAge(TimeSpan.FromHours(24));
+        if (corsOrigins.Length > 0)
+        {
+            policy.WithOrigins(corsOrigins)
+                  .AllowAnyHeader()
+                  .AllowAnyMethod()
+                  .AllowCredentials()
+                  .SetPreflightMaxAge(TimeSpan.FromHours(24));
+        }
+        else
+        {
+            policy.SetIsOriginAllowed(origin =>
+                Uri.TryCreate(origin, UriKind.Absolute, out var uri) &&
+                (uri.IsLoopback || string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase)))
+                  .AllowAnyHeader()
+                  .AllowAnyMethod()
+                  .AllowCredentials()
+                  .SetPreflightMaxAge(TimeSpan.FromHours(24));
+        }
     });
 });
 

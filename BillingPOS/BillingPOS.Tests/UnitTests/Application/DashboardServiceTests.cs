@@ -47,6 +47,8 @@ public class DashboardServiceTests : IDisposable
         var shopRepo = new GenericRepository<Shop>(_dbContext);
         var auditLogRepo = new GenericRepository<LoginAuditLog>(_dbContext);
 
+        var cashRegisterRepo = new GenericRepository<CashRegister>(_dbContext);
+
         _dashboardService = new DashboardService(
             invoiceRepo,
             paymentRepo,
@@ -58,7 +60,8 @@ public class DashboardServiceTests : IDisposable
             shopRepo,
             auditLogRepo,
             _mockCurrentUserService.Object,
-            _mockDateTimeService.Object);
+            _mockDateTimeService.Object,
+            cashRegisterRepository: cashRegisterRepo);
     }
 
     private void SeedTestData()
@@ -93,6 +96,21 @@ public class DashboardServiceTests : IDisposable
             IsActive = true,
             CreatedAtUtc = _fixedNow
         };
+        _dbContext.Shops.Add(shop);
+
+        _dbContext.CashRegisters.Add(new CashRegister
+        {
+            Id = 1,
+            SessionGuid = Guid.NewGuid(),
+            ShopId = 1,
+            CashierId = 3,
+            CashierUsername = "anand",
+            DeviceId = "POS-TERM-01",
+            OpeningFloat = 1000m,
+            OpeningTimeUtc = _fixedNow,
+            IsOpen = true,
+            CreatedAtUtc = _fixedNow
+        });
         _dbContext.Shops.Add(shop);
 
         var userAdmin = new User

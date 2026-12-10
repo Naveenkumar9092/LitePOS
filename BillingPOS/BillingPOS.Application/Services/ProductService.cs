@@ -218,7 +218,7 @@ public class ProductService : IProductService
     public async Task<ApiResponse<bool>> UpdateProductAvailabilityAsync(long id, bool isAvailable, CancellationToken cancellationToken = default)
     {
         var product = await _productRepository.GetByIdAsync(id, cancellationToken);
-        if (product == null)
+        if (product == null || (!string.Equals(_currentUserService.Role, RoleConstants.SAdmin, StringComparison.OrdinalIgnoreCase) && product.CompanyId != (_currentUserService.CompanyId ?? 0)))
         {
             return ApiResponse<bool>.FailureResult("Product not found.");
         }
@@ -235,7 +235,7 @@ public class ProductService : IProductService
     public async Task<ApiResponse<bool>> UpdateProductStatusAsync(long id, bool isActive, CancellationToken cancellationToken = default)
     {
         var product = await _productRepository.GetByIdAsync(id, cancellationToken);
-        if (product == null)
+        if (product == null || (!string.Equals(_currentUserService.Role, RoleConstants.SAdmin, StringComparison.OrdinalIgnoreCase) && product.CompanyId != (_currentUserService.CompanyId ?? 0)))
         {
             return ApiResponse<bool>.FailureResult("Product not found.");
         }
@@ -252,7 +252,7 @@ public class ProductService : IProductService
     public async Task<ApiResponse<bool>> UpdateProductImageAsync(long id, string imageStorageKey, CancellationToken cancellationToken = default)
     {
         var product = await _productRepository.GetByIdAsync(id, cancellationToken);
-        if (product == null)
+        if (product == null || (!string.Equals(_currentUserService.Role, RoleConstants.SAdmin, StringComparison.OrdinalIgnoreCase) && product.CompanyId != (_currentUserService.CompanyId ?? 0)))
         {
             return ApiResponse<bool>.FailureResult("Product not found.");
         }
@@ -274,10 +274,24 @@ public class ProductService : IProductService
         }
 
         var s = query.Trim().ToLower();
-        var products = await _productRepository.Query()
+        var isSAdmin = string.Equals(_currentUserService.Role, RoleConstants.SAdmin, StringComparison.OrdinalIgnoreCase);
+        var companyId = _currentUserService.CompanyId ?? 0;
+
+        var productQuery = _productRepository.Query()
             .Include(p => p.Category)
             .AsNoTracking()
-            .Where(p => p.IsActive && (p.ProductName.ToLower().Contains(s) || (p.HSNCode != null && p.HSNCode.ToLower().Contains(s))))
+            .Where(p => p.IsActive && (p.ProductName.ToLower().Contains(s) || (p.HSNCode != null && p.HSNCode.ToLower().Contains(s))));
+
+        if (!isSAdmin)
+        {
+            if (companyId <= 0)
+            {
+                return ApiResponse<List<ProductSearchResultDto>>.FailureResult("Company context is required.");
+            }
+            productQuery = productQuery.Where(p => p.CompanyId == companyId);
+        }
+
+        var products = await productQuery
             .OrderBy(p => p.ProductName)
             .Take(20)
             .Select(p => new ProductSearchResultDto(
@@ -299,9 +313,19 @@ public class ProductService : IProductService
 
     public async Task<ApiResponse<List<CategoryDropdownDto>>> GetCategoriesDropdownAsync(CancellationToken cancellationToken = default)
     {
-        var categories = await _categoryRepository.Query()
+        var isSAdmin = string.Equals(_currentUserService.Role, RoleConstants.SAdmin, StringComparison.OrdinalIgnoreCase);
+        var companyId = _currentUserService.CompanyId ?? 0;
+
+        var catQuery = _categoryRepository.Query()
             .AsNoTracking()
-            .Where(c => c.IsActive)
+            .Where(c => c.IsActive);
+
+        if (!isSAdmin && companyId > 0)
+        {
+            catQuery = catQuery.Where(c => c.CompanyId == companyId);
+        }
+
+        var categories = await catQuery
             .OrderBy(c => c.DisplayOrder)
             .ThenBy(c => c.CategoryName)
             .Select(c => new CategoryDropdownDto(c.Id, c.CategoryName, c.DisplayOrder))

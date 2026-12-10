@@ -125,14 +125,14 @@ class _SAdminMonitoringPanelState extends ConsumerState<SAdminMonitoringPanel> {
           if (_selectedTab == 0)
             _buildAppsAndBranchesTab(
               context,
-              overviewAsync.valueOrNull ?? _buildFallbackOverview(),
+              overviewAsync.valueOrNull,
               overviewAsync.isLoading,
               isDark,
             )
           else if (_selectedTab == 1)
             _buildApiAndSystemTab(
               context,
-              overviewAsync.valueOrNull ?? _buildFallbackOverview(),
+              overviewAsync.valueOrNull,
               isDark,
             )
           else if (_selectedTab == 2)
@@ -140,57 +140,6 @@ class _SAdminMonitoringPanelState extends ConsumerState<SAdminMonitoringPanel> {
           else
             _buildAuditLogsTab(context, auditAsync.valueOrNull ?? const [], isDark),
         ],
-      ),
-    );
-  }
-
-  SAdminPlatformMonitoringOverview? _buildFallbackOverview() {
-    final d = widget.dashboard;
-    if (d == null) return null;
-
-    return SAdminPlatformMonitoringOverview(
-      applications: const [
-        ApplicationMonitoringItem(
-          appId: 1,
-          appName: "LitePOS",
-          appCode: "LITEPOS",
-          isActive: true,
-          version: "1.0.0",
-          companyCount: 1,
-        ),
-      ],
-      companyBranch: CompanyBranchMonitoring(
-        totalCompanies: 1,
-        activeCompanies: 1,
-        inactiveCompanies: 0,
-        totalBranches: d.registeredDevices > 0 ? 1 : 1,
-        activeBranches: 1,
-        inactiveBranches: 0,
-        companies: [
-          CompanyOperationalSummary(
-            companyId: d.shop.companyId,
-            companyName: d.shop.companyName.isNotEmpty ? d.shop.companyName : "LitePOS Enterprise",
-            isActive: true,
-            totalBranches: 1,
-            activeBranches: 1,
-            inactiveBranches: 0,
-          ),
-        ],
-      ),
-      apiHealth: const ApiMonitoringMetrics(
-        totalRequests: 0,
-        failedRequests: 0,
-        averageResponseMs: 0,
-        endpoints: [],
-      ),
-      systemHealth: SystemMonitoringStatus(
-        databaseConnected: d.appHealth.databaseConnection.toLowerCase().contains("connect"),
-        databaseProvider: d.appHealth.databaseConnection,
-        environment: "Cloud",
-        version: "1.0.0",
-        uptime: "Online",
-        backgroundJobStatus: "Operational",
-        alerts: d.syncFailures > 0 ? ["${d.syncFailures} sync failure(s) detected"] : const [],
       ),
     );
   }
