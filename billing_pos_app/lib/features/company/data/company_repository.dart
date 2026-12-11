@@ -94,9 +94,9 @@ class CompanyRepository {
   Future<CompanyProfileModel> getProfile({int? companyId}) async {
     // 1. FAST LOCAL-FIRST: Check local SQLite profile
     final local = await getLocalProfile(companyId: companyId);
-    unawaited(_syncRemoteProfile());
 
     if (local != null) {
+      unawaited(_syncRemoteProfile());
       return local;
     }
 

@@ -46,7 +46,11 @@ public static class DatabaseSeeder
             DROP INDEX IF EXISTS "IX_Shops_CompanyId";
             CREATE INDEX IF NOT EXISTS "IX_Shops_CompanyId" ON "Shops" ("CompanyId");
 
-            ALTER TABLE "Users" ADD COLUMN IF NOT EXISTS "AppId" bigint NOT NULL DEFAULT 1;
+            ALTER TABLE "Users" ADD COLUMN IF NOT EXISTS "AppId" bigint NULL;
+            ALTER TABLE "Users" ALTER COLUMN "AppId" DROP NOT NULL;
+            ALTER TABLE "Users" ALTER COLUMN "AppId" DROP DEFAULT;
+            ALTER TABLE "Users" ALTER COLUMN "CompanyId" DROP NOT NULL;
+            UPDATE "Users" SET "AppId" = NULL, "CompanyId" = NULL, "ShopId" = NULL WHERE "RoleId" = 1;
             ALTER TABLE "Orders" ADD COLUMN IF NOT EXISTS "AppId" bigint NOT NULL DEFAULT 1;
             ALTER TABLE "Orders" ADD COLUMN IF NOT EXISTS "CompanyId" bigint NOT NULL DEFAULT 1;
             ALTER TABLE "Orders" ADD COLUMN IF NOT EXISTS "ShopId" bigint NOT NULL DEFAULT 1;
@@ -177,9 +181,9 @@ public static class DatabaseSeeder
             {
                 sadmin = new User
                 {
-                    AppId = app.Id,
-                    CompanyId = company.Id,
-                    ShopId = company.Shop?.Id,
+                    AppId = null,
+                    CompanyId = null,
+                    ShopId = null,
                     FullName = "Super Administrator",
                     Username = "sadmin",
                     Email = "sadmin@litepos.com",

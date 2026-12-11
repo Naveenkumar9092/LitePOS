@@ -2,7 +2,7 @@ namespace BillingPOS.Application.DTOs;
 
 public record UserDto(
     long Id,
-    long CompanyId,
+    long? CompanyId,
     long? ShopId,
     string FullName,
     string Username,

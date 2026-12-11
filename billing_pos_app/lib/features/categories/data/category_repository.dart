@@ -19,10 +19,9 @@ class CategoryRepository {
     // 1. FAST LOCAL-FIRST: Load categories from SQLite immediately (< 1ms)
     final localList = await _getLocalCategories(isActive);
 
-    // 2. Background sync from server (unblocking UI!)
-    unawaited(_syncCategoriesInBackground(isActive));
-
     if (localList.isNotEmpty && !forceRefresh) {
+      // 2. Background sync from server (unblocking UI!)
+      unawaited(_syncCategoriesInBackground(isActive));
       return localList;
     }
 

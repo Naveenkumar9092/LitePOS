@@ -27,10 +27,9 @@ class CustomerRepository {
     // 1. FAST LOCAL-FIRST: Load customers from SQLite immediately (< 1ms)
     final localResult = await _loadLocalCustomers(search: search, page: page, size: size);
 
-    // 2. Background sync from server (unblocking UI!)
-    unawaited(_syncCustomersInBackground(search: search, page: page, size: size));
-
     if (localResult.data != null && localResult.data!.items.isNotEmpty) {
+      // 2. Background sync from server (unblocking UI!)
+      unawaited(_syncCustomersInBackground(search: search, page: page, size: size));
       return localResult;
     }
 

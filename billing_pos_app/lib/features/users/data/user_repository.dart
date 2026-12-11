@@ -38,38 +38,6 @@ class UserRepository {
     bool excludeCashiers = false,
     bool onlyCashiers = false,
   }) async {
-    // 1. FAST LOCAL-FIRST: Load SQLite local users immediately (< 1ms)
-    final localItems = await getLocalUsers(
-      search: search,
-      roleId: roleId,
-      isActive: isActive,
-      companyId: companyId,
-      excludeCashiers: excludeCashiers,
-      onlyCashiers: onlyCashiers,
-    );
-
-    // 2. Background sync from server (unblocking UI!)
-    unawaited(_syncUsersInBackground(
-      pageNumber: pageNumber,
-      pageSize: pageSize,
-      search: search,
-      roleId: roleId,
-      isActive: isActive,
-      companyId: companyId,
-      excludeCashiers: excludeCashiers,
-      onlyCashiers: onlyCashiers,
-    ));
-
-    if (localItems.isNotEmpty) {
-      return PagedUsersResult(
-        items: localItems,
-        totalCount: localItems.length,
-        pageIndex: pageNumber,
-        pageSize: pageSize,
-      );
-    }
-
-    // 3. If local DB was completely empty, await remote
     return await _fetchRemoteUsers(
       pageNumber: pageNumber,
       pageSize: pageSize,
@@ -80,33 +48,6 @@ class UserRepository {
       excludeCashiers: excludeCashiers,
       onlyCashiers: onlyCashiers,
     );
-  }
-
-  Future<void> _syncUsersInBackground({
-    int pageNumber = 1,
-    int pageSize = 20,
-    String? search,
-    int? roleId,
-    bool? isActive,
-    int? companyId,
-    bool excludeCashiers = false,
-    bool onlyCashiers = false,
-  }) async {
-    try {
-      final remote = await _fetchRemoteUsers(
-        pageNumber: pageNumber,
-        pageSize: pageSize,
-        search: search,
-        roleId: roleId,
-        isActive: isActive,
-        companyId: companyId,
-        excludeCashiers: excludeCashiers,
-        onlyCashiers: onlyCashiers,
-      );
-      if (remote.items.isNotEmpty) {
-        await _cacheUsersBatch(remote.items);
-      }
-    } catch (_) {}
   }
 
   Future<PagedUsersResult> _fetchRemoteUsers({
