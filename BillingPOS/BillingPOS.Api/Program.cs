@@ -76,30 +76,31 @@ builder.Services.AddControllers()
         options.JsonSerializerOptions.DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull;
     });
 
-// Configure CORS from appsettings CorsOrigins (never allow arbitrary origins with credentials)
+// Configure CORS: allow configured CorsOrigins plus any localhost/loopback port (Flutter Web dev)
 var corsOrigins = builder.Configuration.GetSection("CorsOrigins").Get<string[]>() ?? Array.Empty<string>();
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("CorsPolicy", policy =>
     {
-        if (corsOrigins.Length > 0)
+        policy.SetIsOriginAllowed(origin =>
         {
-            policy.WithOrigins(corsOrigins)
-                  .AllowAnyHeader()
-                  .AllowAnyMethod()
-                  .AllowCredentials()
-                  .SetPreflightMaxAge(TimeSpan.FromHours(24));
-        }
-        else
-        {
-            policy.SetIsOriginAllowed(origin =>
-                Uri.TryCreate(origin, UriKind.Absolute, out var uri) &&
-                (uri.IsLoopback || string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase)))
-                  .AllowAnyHeader()
-                  .AllowAnyMethod()
-                  .AllowCredentials()
-                  .SetPreflightMaxAge(TimeSpan.FromHours(24));
-        }
+            if (corsOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase))
+                return true;
+            if (Uri.TryCreate(origin, UriKind.Absolute, out var uri))
+            {
+                if (uri.IsLoopback ||
+                    string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+                    uri.Host.EndsWith(".onrender.com", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
+        })
+        .AllowAnyHeader()
+        .AllowAnyMethod()
+        .AllowCredentials()
+        .SetPreflightMaxAge(TimeSpan.FromHours(24));
     });
 });
 
@@ -115,6 +116,7 @@ var forwardedHeadersOptions = new ForwardedHeadersOptions
 forwardedHeadersOptions.KnownIPNetworks.Clear();
 forwardedHeadersOptions.KnownProxies.Clear();
 app.UseForwardedHeaders(forwardedHeadersOptions);
+app.UseCors("CorsPolicy");
 
 // Configure the HTTP request pipeline
 app.UseMiddleware<GlobalExceptionMiddleware>();
@@ -139,8 +141,6 @@ if (!app.Environment.IsProduction() || builder.Configuration.GetValue<bool>("Use
 {
     app.UseHttpsRedirection();
 }
-
-app.UseCors("CorsPolicy");
 
 var uploadsDir = Path.Combine(app.Environment.ContentRootPath, "uploads");
 if (!Directory.Exists(uploadsDir))
