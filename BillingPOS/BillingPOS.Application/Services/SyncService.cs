@@ -604,9 +604,10 @@ public class SyncService : ISyncService
         }
 
         // Audit Log
+        var shopId = _currentUserService.ShopId ?? company?.Shop?.Id;
         var auditLog = new SyncAuditLog
         {
-            CompanyId = companyId,
+            CompanyId = companyId ?? company?.Id,
             ShopId = shopId,
             DeviceId = request.DeviceId,
             SyncType = "Pull",

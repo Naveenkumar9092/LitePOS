@@ -323,27 +323,20 @@ public class TenantOnboardingService : ITenantOnboardingService
 
         // Issue immediate JWT session so owner lands directly inside Onboarding Dashboard
         var permissions = await _rolePermissionRepository.Query()
-            .Where(rp => rp.RoleId == adminRoleId && rp.IsActive && rp.Permission != null)
+            .Where(rp => rp.RoleId == adminRoleId && rp.Permission != null)
             .Select(rp => rp.Permission!.Code)
             .ToListAsync(cancellationToken);
 
         var (accessToken, expiresAtUtc) = _jwtTokenService.GenerateAccessToken(adminUser, RoleConstants.Admin, permissions);
-        var refreshTokenStr = _jwtTokenService.GenerateRefreshToken();
-        await _refreshTokenRepository.AddAsync(new RefreshToken
-        {
-            UserId = adminUser.Id,
-            Token = refreshTokenStr,
-            DeviceId = "WEB-ONBOARDING",
-            ExpiresAtUtc = now.AddDays(7),
-            CreatedAtUtc = now
-        }, cancellationToken);
+        var refreshToken = _jwtTokenService.GenerateRefreshToken(adminUser.Id);
+        await _refreshTokenRepository.AddAsync(refreshToken, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         var checklist = await BuildChecklistForCompanyAsync(company, cancellationToken);
 
         var authSession = new LoginResponseDto(
             AccessToken: accessToken,
-            RefreshToken: refreshTokenStr,
+            RefreshToken: refreshToken.Token,
             ExpiresAtUtc: expiresAtUtc,
             User: new UserDto(
                 adminUser.Id,
