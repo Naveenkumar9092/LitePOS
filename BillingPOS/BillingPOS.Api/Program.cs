@@ -1,5 +1,6 @@
 using BillingPOS.Api.Configuration;
 using BillingPOS.Api.Middleware;
+using BillingPOS.Api.Services;
 using BillingPOS.Application;
 using BillingPOS.Application.Interfaces;
 using BillingPOS.Infrastructure;
@@ -61,6 +62,12 @@ builder.Services.AddInfrastructureServices(builder.Configuration);
 builder.Services.AddCustomAuthentication(builder.Configuration);
 builder.Services.AddCustomApiVersioning();
 builder.Services.AddCustomSwagger();
+builder.Services.AddCustomRateLimiting();
+builder.Services.AddHostedService<PlatformBackgroundJobService>();
+builder.Services.AddResponseCompression(options =>
+{
+    options.EnableForHttps = true;
+});
 
 builder.Services.AddControllers()
     .AddJsonOptions(options =>
@@ -69,23 +76,52 @@ builder.Services.AddControllers()
         options.JsonSerializerOptions.DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull;
     });
 
-// Configure CORS
+// Configure CORS: allow configured CorsOrigins plus any localhost/loopback port (Flutter Web dev)
+var corsOrigins = builder.Configuration.GetSection("CorsOrigins").Get<string[]>() ?? Array.Empty<string>();
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("CorsPolicy", policy =>
     {
-        policy.AllowAnyHeader()
-              .AllowAnyMethod()
-              .AllowCredentials()
-              .SetIsOriginAllowed(_ => true);
+        policy.SetIsOriginAllowed(origin =>
+        {
+            if (corsOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase))
+                return true;
+            if (Uri.TryCreate(origin, UriKind.Absolute, out var uri))
+            {
+                if (uri.IsLoopback ||
+                    string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+                    uri.Host.EndsWith(".onrender.com", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
+        })
+        .AllowAnyHeader()
+        .AllowAnyMethod()
+        .AllowCredentials()
+        .SetPreflightMaxAge(TimeSpan.FromHours(24));
     });
 });
 
 var app = builder.Build();
 
+app.UseResponseCompression();
+
+// Configure Reverse Proxy Forwarded Headers (Render, Cloudflare, Nginx)
+var forwardedHeadersOptions = new ForwardedHeadersOptions
+{
+    ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor | Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto
+};
+forwardedHeadersOptions.KnownIPNetworks.Clear();
+forwardedHeadersOptions.KnownProxies.Clear();
+app.UseForwardedHeaders(forwardedHeadersOptions);
+app.UseCors("CorsPolicy");
+
 // Configure the HTTP request pipeline
 app.UseMiddleware<GlobalExceptionMiddleware>();
 app.UseMiddleware<RequestLoggingMiddleware>();
+app.UseRateLimiter();
 
 var enableSwagger = app.Environment.IsDevelopment() 
     || app.Environment.IsEnvironment("Staging") 
@@ -105,8 +141,6 @@ if (!app.Environment.IsProduction() || builder.Configuration.GetValue<bool>("Use
 {
     app.UseHttpsRedirection();
 }
-
-app.UseCors("CorsPolicy");
 
 var uploadsDir = Path.Combine(app.Environment.ContentRootPath, "uploads");
 if (!Directory.Exists(uploadsDir))
@@ -135,6 +169,7 @@ try
     if (dbContext.Database.IsSqlServer() || dbContext.Database.IsSqlite() || dbContext.Database.IsNpgsql())
     {
         await dbContext.Database.EnsureCreatedAsync();
+        await DatabaseSeeder.EnsureHierarchySchemaAsync(dbContext);
         var shouldSeed = !app.Environment.IsProduction() || builder.Configuration.GetValue<bool>("SeedDatabaseOnStartup", true);
         if (shouldSeed)
         {

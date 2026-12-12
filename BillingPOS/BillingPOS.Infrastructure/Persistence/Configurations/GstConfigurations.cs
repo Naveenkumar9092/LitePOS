@@ -12,6 +12,7 @@ public class TaxConfiguration : IEntityTypeConfiguration<Tax>
         builder.HasKey(t => t.Id);
 
         builder.Property(t => t.TaxName).IsRequired().HasMaxLength(100);
+        builder.HasIndex(t => t.CompanyId);
         builder.Property(t => t.RatePercentage).HasPrecision(5, 2);
         builder.Property(t => t.CgstPercentage).HasPrecision(5, 2);
         builder.Property(t => t.SgstPercentage).HasPrecision(5, 2);
@@ -27,6 +28,7 @@ public class HsnSacConfiguration : IEntityTypeConfiguration<HsnSac>
         builder.HasKey(h => h.Id);
 
         builder.Property(h => h.Code).IsRequired().HasMaxLength(20);
+        builder.HasIndex(h => new { h.CompanyId, h.Code });
         builder.Property(h => h.Description).IsRequired().HasMaxLength(300);
         builder.Property(h => h.Type).IsRequired().HasMaxLength(10);
         builder.Property(h => h.DefaultGstRate).HasPrecision(5, 2);
@@ -41,6 +43,7 @@ public class GstConfigConfiguration : IEntityTypeConfiguration<GstConfiguration>
         builder.HasKey(g => g.Id);
 
         builder.Property(g => g.GSTIN).IsRequired().HasMaxLength(20);
+        builder.HasIndex(g => new { g.CompanyId, g.ShopId });
         builder.Property(g => g.LegalName).IsRequired().HasMaxLength(150);
         builder.Property(g => g.TradeName).IsRequired().HasMaxLength(150);
         builder.Property(g => g.StateName).IsRequired().HasMaxLength(100);
@@ -59,7 +62,8 @@ public class CreditNoteConfiguration : IEntityTypeConfiguration<CreditNote>
         builder.HasKey(c => c.Id);
 
         builder.Property(c => c.CreditNoteNumber).IsRequired().HasMaxLength(50);
-        builder.HasIndex(c => c.CreditNoteNumber).IsUnique();
+        builder.HasIndex(c => new { c.CompanyId, c.ShopId, c.CreditNoteNumber }).IsUnique();
+        builder.HasIndex(c => c.CompanyId);
 
         builder.Property(c => c.InvoiceNumberSnapshot).IsRequired().HasMaxLength(50);
         builder.Property(c => c.CustomerNameSnapshot).HasMaxLength(150);

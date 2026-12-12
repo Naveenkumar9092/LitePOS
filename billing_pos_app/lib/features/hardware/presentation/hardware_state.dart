@@ -390,7 +390,6 @@ class HardwareNotifier extends StateNotifier<HardwareState> {
         orElse: () => targetPrinter ?? (state.printers.isNotEmpty ? state.printers.first : _defaultFallbackPrinter),
       );
     }
-    targetPrinter ??= _defaultFallbackPrinter;
 
     final itemsList = invoice.items.map((it) => {
       "productName": it.productNameSnapshot,

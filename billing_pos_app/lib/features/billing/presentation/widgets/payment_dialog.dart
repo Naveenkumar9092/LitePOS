@@ -2,17 +2,23 @@ import "package:flutter/material.dart";
 import "package:google_fonts/google_fonts.dart";
 import "package:billing_pos_app/core/theme/app_colors.dart";
 import "package:billing_pos_app/core/utilities/currency_formatter.dart";
+import "package:billing_pos_app/features/billing/models/billing_invoice_model.dart";
 import "package:billing_pos_app/shared/widgets/app_button.dart";
+
+export "package:billing_pos_app/features/billing/models/billing_invoice_model.dart"
+    show SplitPaymentEntry;
 
 class PaymentDialogResult {
   final double paidAmount;
   final int paymentMode; // 1 = Cash, 2 = UPI, 3 = Card
   final String? transactionReference;
+  final List<SplitPaymentEntry>? splitPayments;
 
   PaymentDialogResult({
     required this.paidAmount,
     required this.paymentMode,
     this.transactionReference,
+    this.splitPayments,
   });
 }
 
@@ -25,24 +31,99 @@ class PaymentDialog extends StatefulWidget {
   State<PaymentDialog> createState() => _PaymentDialogState();
 }
 
+class _SplitLeg {
+  int mode;
+  final TextEditingController amountController;
+  final TextEditingController refController;
+
+  _SplitLeg({
+    required this.mode,
+    required double initialAmount,
+  })  : amountController = TextEditingController(
+          text: initialAmount > 0 ? initialAmount.toStringAsFixed(2) : "",
+        ),
+        refController = TextEditingController();
+
+  void dispose() {
+    amountController.dispose();
+    refController.dispose();
+  }
+}
+
 class _PaymentDialogState extends State<PaymentDialog> {
-  int _selectedMode = 1; // 1 = Cash, 2 = UPI, 3 = Card
+  int _selectedMode = 1; // 1 = Cash, 2 = UPI, 3 = Card, 4 = Split
   late TextEditingController _amountController;
   final TextEditingController _refController = TextEditingController();
   double _receivedAmount = 0.0;
+  final List<_SplitLeg> _splitLegs = [];
+  String? _splitError;
 
   @override
   void initState() {
     super.initState();
     _receivedAmount = widget.totalAmount;
     _amountController = TextEditingController(text: widget.totalAmount.toStringAsFixed(2));
+    _initDefaultSplitLegs();
+  }
+
+  void _initDefaultSplitLegs() {
+    final firstHalf = double.parse((widget.totalAmount / 2).toStringAsFixed(2));
+    final secondHalf = double.parse((widget.totalAmount - firstHalf).toStringAsFixed(2));
+    _splitLegs.addAll([
+      _SplitLeg(mode: 1, initialAmount: firstHalf),
+      _SplitLeg(mode: 2, initialAmount: secondHalf),
+    ]);
   }
 
   @override
   void dispose() {
     _amountController.dispose();
     _refController.dispose();
+    for (final leg in _splitLegs) {
+      leg.dispose();
+    }
     super.dispose();
+  }
+
+  double get _splitTotal {
+    double sum = 0.0;
+    for (final leg in _splitLegs) {
+      final parsed = double.tryParse(leg.amountController.text.trim()) ?? 0.0;
+      if (parsed > 0) sum += parsed;
+    }
+    return sum;
+  }
+
+  double get _splitRemaining => widget.totalAmount - _splitTotal;
+
+  void _addSplitLeg() {
+    if (_splitLegs.length >= 5) return;
+    final usedModes = _splitLegs.map((l) => l.mode).toSet();
+    final nextMode = [3, 2, 1].firstWhere((m) => !usedModes.contains(m), orElse: () => 1);
+    final rem = _splitRemaining > 0 ? _splitRemaining : 0.0;
+    setState(() {
+      _splitError = null;
+      _splitLegs.add(_SplitLeg(mode: nextMode, initialAmount: rem));
+    });
+  }
+
+  void _removeSplitLeg(int index) {
+    if (_splitLegs.length <= 2) return;
+    setState(() {
+      _splitError = null;
+      final removed = _splitLegs.removeAt(index);
+      removed.dispose();
+    });
+  }
+
+  void _fillRemainingInLeg(int index) {
+    final rem = _splitRemaining;
+    if (rem <= 0) return;
+    final current = double.tryParse(_splitLegs[index].amountController.text.trim()) ?? 0.0;
+    setState(() {
+      _splitError = null;
+      _splitLegs[index].amountController.text = (current + rem).toStringAsFixed(2);
+    });
   }
 
   void _onAmountChanged(String val) {
@@ -160,13 +241,17 @@ class _PaymentDialogState extends State<PaymentDialog> {
                   Expanded(
                     child: _buildModeTab(1, "Cash", Icons.payments_rounded),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: _buildModeTab(2, "UPI / QR", Icons.qr_code_2_rounded),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: _buildModeTab(3, "Card", Icons.credit_card_rounded),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _buildModeTab(4, "Split", Icons.call_split_rounded),
                   ),
                 ],
               ),
@@ -311,7 +396,7 @@ class _PaymentDialogState extends State<PaymentDialog> {
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                   ),
                 ),
-              ] else ...[
+              ] else if (_selectedMode == 3) ...[
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
@@ -360,6 +445,8 @@ class _PaymentDialogState extends State<PaymentDialog> {
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                   ),
                 ),
+              ] else ...[
+                _buildSplitPaymentSection(),
               ],
               const SizedBox(height: 24),
 
@@ -381,6 +468,39 @@ class _PaymentDialogState extends State<PaymentDialog> {
                     text: "Complete & Print Invoice",
                     icon: Icons.check_circle_outline,
                     onPressed: () {
+                      if (_selectedMode == 4) {
+                        final entries = _splitLegs
+                            .map((leg) {
+                              final amt = double.tryParse(leg.amountController.text.trim()) ?? 0.0;
+                              final ref = leg.refController.text.trim();
+                              return SplitPaymentEntry(
+                                paymentMode: leg.mode,
+                                amount: amt,
+                                transactionReference: ref.isNotEmpty ? ref : null,
+                              );
+                            })
+                            .where((e) => e.amount > 0)
+                            .toList();
+                        if (entries.isEmpty) {
+                          setState(() => _splitError = "Enter at least one split payment amount greater than 0.");
+                          return;
+                        }
+                        final totalSplitPaid = entries.fold<double>(0.0, (sum, e) => sum + e.amount);
+                        if (totalSplitPaid + 0.01 < widget.totalAmount) {
+                          setState(() => _splitError = "Split total must cover ${CurrencyFormatter.formatINR(widget.totalAmount)}.");
+                          return;
+                        }
+                        final firstRef = entries
+                            .map((e) => e.transactionReference)
+                            .firstWhere((r) => r != null && r.isNotEmpty, orElse: () => null);
+                        Navigator.of(context).pop(PaymentDialogResult(
+                          paidAmount: totalSplitPaid,
+                          paymentMode: entries.first.paymentMode,
+                          transactionReference: firstRef,
+                          splitPayments: entries,
+                        ));
+                        return;
+                      }
                       Navigator.of(context).pop(PaymentDialogResult(
                         paidAmount: _receivedAmount,
                         paymentMode: _selectedMode,
@@ -394,6 +514,203 @@ class _PaymentDialogState extends State<PaymentDialog> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildSplitPaymentSection() {
+    final remaining = _splitRemaining;
+    final isBalanced = remaining.abs() < 0.01;
+    final isOverpaid = remaining < -0.01;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Live split summary bar
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: isBalanced
+                ? const Color(0xFFD1FAE5)
+                : (isOverpaid ? const Color(0xFFFEF3C7) : const Color(0xFFF1F5F9)),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: isBalanced
+                  ? AppColors.success
+                  : (isOverpaid ? AppColors.warning : const Color(0xFFCBD5E1)),
+            ),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    "Split Paid",
+                    style: GoogleFonts.dmSans(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.textSecondary),
+                  ),
+                  Text(
+                    CurrencyFormatter.formatINR(_splitTotal),
+                    style: GoogleFonts.dmSans(fontSize: 15, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
+                  ),
+                ],
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    isBalanced ? "Balanced" : (isOverpaid ? "Change Due" : "Remaining"),
+                    style: GoogleFonts.dmSans(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: isBalanced
+                          ? AppColors.success
+                          : (isOverpaid ? AppColors.warning : AppColors.error),
+                    ),
+                  ),
+                  Text(
+                    isBalanced
+                        ? "Ready to Settle"
+                        : CurrencyFormatter.formatINR(remaining.abs()),
+                    style: GoogleFonts.dmSans(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      color: isBalanced
+                          ? AppColors.success
+                          : (isOverpaid ? AppColors.warning : AppColors.error),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // Split legs list
+        ...List.generate(_splitLegs.length, (index) {
+          final leg = _splitLegs[index];
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      SizedBox(
+                        width: 128,
+                        child: DropdownButtonFormField<int>(
+                          initialValue: leg.mode,
+                          isDense: true,
+                          isExpanded: true,
+                          decoration: InputDecoration(
+                            labelText: "Mode",
+                            labelStyle: GoogleFonts.dmSans(fontSize: 11),
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                          items: const [
+                            DropdownMenuItem(value: 1, child: Text("Cash")),
+                            DropdownMenuItem(value: 2, child: Text("UPI")),
+                            DropdownMenuItem(value: 3, child: Text("Card")),
+                          ],
+                          onChanged: (val) {
+                            if (val == null) return;
+                            setState(() {
+                              _splitError = null;
+                              leg.mode = val;
+                            });
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: leg.amountController,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          style: GoogleFonts.dmSans(fontSize: 14, fontWeight: FontWeight.bold),
+                          decoration: InputDecoration(
+                            labelText: "Amount",
+                            labelStyle: GoogleFonts.dmSans(fontSize: 11),
+                            prefixText: "₹ ",
+                            isDense: true,
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                          onChanged: (_) => setState(() => _splitError = null),
+                        ),
+                      ),
+                      if (remaining > 0.01) ...[
+                        const SizedBox(width: 4),
+                        Tooltip(
+                          message: "Fill remaining",
+                          child: IconButton(
+                            icon: const Icon(Icons.auto_fix_high_rounded, size: 18, color: AppColors.primary),
+                            onPressed: () => _fillRemainingInLeg(index),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        ),
+                      ],
+                      if (_splitLegs.length > 2) ...[
+                        const SizedBox(width: 2),
+                        Tooltip(
+                          message: "Remove leg",
+                          child: IconButton(
+                            icon: const Icon(Icons.delete_outline_rounded, size: 18, color: AppColors.error),
+                            onPressed: () => _removeSplitLeg(index),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  if (leg.mode != 1) ...[
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: leg.refController,
+                      style: GoogleFonts.dmSans(fontSize: 12),
+                      decoration: InputDecoration(
+                        labelText: leg.mode == 2 ? "UPI Ref / UTR (Optional)" : "Card Auth Code (Optional)",
+                        labelStyle: GoogleFonts.dmSans(fontSize: 11),
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        }),
+
+        if (_splitLegs.length < 5)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: _addSplitLeg,
+              icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+              label: Text(
+                "Add Payment Method",
+                style: GoogleFonts.dmSans(fontWeight: FontWeight.bold, fontSize: 12),
+              ),
+            ),
+          ),
+
+        if (_splitError != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            _splitError!,
+            style: GoogleFonts.dmSans(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.error),
+          ),
+        ],
+      ],
     );
   }
 

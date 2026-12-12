@@ -1,9 +1,11 @@
 using BillingPOS.Application.DTOs;
 using BillingPOS.Application.Interfaces;
+using BillingPOS.Domain.Constants;
 using BillingPOS.Domain.Entities;
 using BillingPOS.Domain.Enums;
 using BillingPOS.Domain.Interfaces;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace BillingPOS.Application.Services;
 
@@ -20,6 +22,9 @@ public class DashboardService : IDashboardService
     private readonly IRepository<LoginAuditLog> _auditLogRepository;
     private readonly ICurrentUserService _currentUserService;
     private readonly IDateTimeService _dateTimeService;
+    private readonly IMemoryCache? _memoryCache;
+    private readonly IHealthCheckService? _healthCheckService;
+    private readonly IRepository<CashRegister>? _cashRegisterRepository;
     private static readonly DateTime AppStartTimeUtc = DateTime.UtcNow;
 
     public DashboardService(
@@ -33,7 +38,10 @@ public class DashboardService : IDashboardService
         IRepository<Shop> shopRepository,
         IRepository<LoginAuditLog> auditLogRepository,
         ICurrentUserService currentUserService,
-        IDateTimeService dateTimeService)
+        IDateTimeService dateTimeService,
+        IMemoryCache? memoryCache = null,
+        IHealthCheckService? healthCheckService = null,
+        IRepository<CashRegister>? cashRegisterRepository = null)
     {
         _invoiceRepository = invoiceRepository;
         _paymentRepository = paymentRepository;
@@ -46,34 +54,55 @@ public class DashboardService : IDashboardService
         _auditLogRepository = auditLogRepository;
         _currentUserService = currentUserService;
         _dateTimeService = dateTimeService;
+        _memoryCache = memoryCache;
+        _healthCheckService = healthCheckService;
+        _cashRegisterRepository = cashRegisterRepository;
     }
 
     public async Task<ApiResponse<SAdminDashboardDto>> GetSAdminDashboardAsync(CancellationToken cancellationToken = default)
     {
+        const string cacheKey = "sadmin_dashboard_metrics";
+        if (_memoryCache != null && _memoryCache.TryGetValue(cacheKey, out SAdminDashboardDto? cachedDto) && cachedDto != null)
+        {
+            return ApiResponse<SAdminDashboardDto>.Ok(cachedDto);
+        }
+
         var now = _dateTimeService.UtcNow;
         var startOfToday = now.Date;
 
-        var company = await _companyRepository.FirstOrDefaultAsync(c => c.IsActive, cancellationToken);
-        var shop = await _shopRepository.FirstOrDefaultAsync(s => s.IsActive, cancellationToken);
+        // Static company & shop profile cached for 10 minutes
+        ShopInfoDto shopInfo;
+        const string shopCacheKey = "sadmin_shop_info";
+        if (_memoryCache != null && _memoryCache.TryGetValue(shopCacheKey, out ShopInfoDto? cachedShopInfo) && cachedShopInfo != null)
+        {
+            shopInfo = cachedShopInfo;
+        }
+        else
+        {
+            var company = await _companyRepository.Query().AsNoTracking().FirstOrDefaultAsync(c => c.IsActive, cancellationToken);
+            var shop = await _shopRepository.Query().AsNoTracking().FirstOrDefaultAsync(s => s.IsActive, cancellationToken);
 
-        var shopInfo = new ShopInfoDto(
-            CompanyName: company?.CompanyName ?? "LitePOS Enterprise",
-            ShopName: shop?.ShopName ?? "Main Cafe & Desserts Branch",
-            BusinessType: company?.BusinessType.ToString() ?? "Cafe",
-            GSTIN: company?.GSTIN ?? shop?.ContactNumber,
-            ContactNumber: shop?.ContactNumber ?? company?.MobileNumber ?? "9876543210",
-            City: shop?.City ?? "Chennai",
-            State: shop?.State ?? "Tamil Nadu"
-        );
+            shopInfo = new ShopInfoDto(
+                CompanyName: company?.CompanyName ?? "LitePOS Enterprise",
+                ShopName: shop?.ShopName ?? "Main Cafe & Desserts Branch",
+                BusinessType: company?.BusinessType.ToString() ?? "Cafe",
+                GSTIN: company?.GSTIN ?? shop?.ContactNumber,
+                ContactNumber: shop?.ContactNumber ?? company?.MobileNumber ?? "9876543210",
+                City: shop?.City ?? "Chennai",
+                State: shop?.State ?? "Tamil Nadu"
+            );
 
-        var totalUsers = await _userRepository.CountAsync(null, cancellationToken);
-        var activeUsers = await _userRepository.CountAsync(u => u.IsActive, cancellationToken);
+            _memoryCache?.Set(shopCacheKey, shopInfo, TimeSpan.FromMinutes(10));
+        }
 
-        var totalDevices = await _deviceRepository.CountAsync(null, cancellationToken);
-        var offlineDevices = await _deviceRepository.CountAsync(d => !d.IsOnline, cancellationToken);
-        var syncFailures = await _deviceRepository.Query().SumAsync(d => (int?)d.SyncFailuresCount, cancellationToken) ?? 0;
+        var totalUsers = await _userRepository.Query().AsNoTracking().CountAsync(cancellationToken);
+        var activeUsers = await _userRepository.Query().AsNoTracking().CountAsync(u => u.IsActive, cancellationToken);
 
-        var validInvoicesQuery = _invoiceRepository.Query().Where(i => i.InvoiceStatus != InvoiceStatus.Cancelled);
+        var totalDevices = await _deviceRepository.Query().AsNoTracking().CountAsync(cancellationToken);
+        var offlineDevices = await _deviceRepository.Query().AsNoTracking().CountAsync(d => !d.IsOnline, cancellationToken);
+        var syncFailures = await _deviceRepository.Query().AsNoTracking().SumAsync(d => (int?)d.SyncFailuresCount, cancellationToken) ?? 0;
+
+        var validInvoicesQuery = _invoiceRepository.Query().AsNoTracking().Where(i => i.InvoiceStatus != InvoiceStatus.Cancelled);
         var totalInvoices = await validInvoicesQuery.CountAsync(cancellationToken);
         var totalSales = await validInvoicesQuery.SumAsync(i => (decimal?)i.GrandTotal, cancellationToken) ?? 0m;
 
@@ -83,9 +112,19 @@ public class DashboardService : IDashboardService
 
         var uptime = (now - AppStartTimeUtc);
         var uptimeString = $"{(int)uptime.TotalHours}h {uptime.Minutes}m";
-        var appHealth = new AppHealthDto("Healthy", "SQL Server (Connected)", uptimeString, now);
+        var dbStatus = "Configured";
+        var apiStatus = "Healthy";
+        if (_healthCheckService != null)
+        {
+            var health = await _healthCheckService.GetHealthStatusAsync(cancellationToken);
+            dbStatus = health.DatabaseConnected
+                ? $"{health.DatabaseProvider} (Connected)"
+                : $"{health.DatabaseProvider} (Disconnected)";
+            if (!health.DatabaseConnected) apiStatus = "Degraded";
+        }
+        var appHealth = new AppHealthDto(apiStatus, dbStatus, uptimeString, now);
 
-        var recentAuditLogs = await _auditLogRepository.Query()
+        var recentAuditLogs = await _auditLogRepository.Query().AsNoTracking()
             .OrderByDescending(a => a.AttemptedAtUtc)
             .Take(6)
             .Select(a => new LoginAuditLogDto(
@@ -115,6 +154,8 @@ public class DashboardService : IDashboardService
             recentAuditLogs
         );
 
+        _memoryCache?.Set(cacheKey, dto, TimeSpan.FromSeconds(5));
+
         return ApiResponse<SAdminDashboardDto>.Ok(dto);
     }
 
@@ -126,7 +167,14 @@ public class DashboardService : IDashboardService
         var nextDay = targetDate.AddDays(1);
         long? companyId = _currentUserService.CompanyId;
 
+        var cacheKey = $"admin_dashboard_{companyId}_{targetDate:yyyyMMdd}";
+        if (_memoryCache != null && _memoryCache.TryGetValue(cacheKey, out AdminDashboardDto? cachedDto) && cachedDto != null)
+        {
+            return ApiResponse<AdminDashboardDto>.Ok(cachedDto);
+        }
+
         var todayInvoicesQuery = _invoiceRepository.Query()
+            .AsNoTracking()
             .Where(i => (!companyId.HasValue || i.CompanyId == companyId.Value) && i.InvoiceDateUtc >= targetDate && i.InvoiceDateUtc < nextDay && i.InvoiceStatus != InvoiceStatus.Cancelled);
 
         var todayInvoices = await todayInvoicesQuery.CountAsync(cancellationToken);
@@ -148,7 +196,9 @@ public class DashboardService : IDashboardService
             .Where(p => p.PaymentMode == PaymentMode.Card)
             .SumAsync(p => (decimal?)p.Amount, cancellationToken) ?? 0m;
 
-        var totalCustomers = await _customerRepository.CountAsync(c => c.IsActive, cancellationToken);
+        var totalCustomers = await _customerRepository.CountAsync(
+            c => c.IsActive && (!companyId.HasValue || c.CompanyId == companyId.Value),
+            cancellationToken);
 
         var completedOrders = await _orderRepository.CountAsync(
             o => (!companyId.HasValue || (o.Invoice != null && o.Invoice.CompanyId == companyId.Value)) && o.CreatedAtUtc >= targetDate && o.CreatedAtUtc < nextDay && o.OrderStatus == OrderStatus.Completed, 
@@ -245,6 +295,8 @@ public class DashboardService : IDashboardService
             recentInvoices
         );
 
+        _memoryCache?.Set(cacheKey, dto, TimeSpan.FromSeconds(5));
+
         return ApiResponse<AdminDashboardDto>.Ok(dto);
     }
 
@@ -253,15 +305,29 @@ public class DashboardService : IDashboardService
         DateTime? date = null, 
         CancellationToken cancellationToken = default)
     {
-        var targetCashierId = cashierId ?? _currentUserService.UserId ?? 0;
+        var targetCashierId = (_currentUserService.Role == RoleConstants.Cashier && _currentUserService.UserId.HasValue)
+            ? _currentUserService.UserId.Value
+            : (cashierId ?? _currentUserService.UserId ?? 0);
+        var targetDate = (date ?? _dateTimeService.UtcNow).Date;
+        var nextDay = targetDate.AddDays(1);
+        var shopId = _currentUserService.ShopId;
+
+        var cacheKey = $"cashier_dashboard_{targetCashierId}_{shopId ?? 0}_{targetDate:yyyyMMdd}";
+        if (_memoryCache != null && _memoryCache.TryGetValue(cacheKey, out CashierDashboardDto? cachedDto) && cachedDto != null)
+        {
+            return ApiResponse<CashierDashboardDto>.Ok(cachedDto);
+        }
+
         var cashierUser = await _userRepository.GetByIdAsync(targetCashierId, cancellationToken);
         var cashierName = cashierUser?.FullName ?? "Cashier Operator";
 
-        var targetDate = (date ?? _dateTimeService.UtcNow).Date;
-        var nextDay = targetDate.AddDays(1);
-
         var cashierInvoicesQuery = _invoiceRepository.Query()
-            .Where(i => i.CashierId == targetCashierId && i.InvoiceDateUtc >= targetDate && i.InvoiceDateUtc < nextDay && i.InvoiceStatus != InvoiceStatus.Cancelled);
+            .AsNoTracking()
+            .Where(i => i.CashierId == targetCashierId
+                        && (!shopId.HasValue || i.ShopId == shopId.Value)
+                        && i.InvoiceDateUtc >= targetDate
+                        && i.InvoiceDateUtc < nextDay
+                        && i.InvoiceStatus != InvoiceStatus.Cancelled);
 
         var todayInvoices = await cashierInvoicesQuery.CountAsync(cancellationToken);
         var todaySales = await cashierInvoicesQuery.SumAsync(i => (decimal?)i.GrandTotal, cancellationToken) ?? 0m;
@@ -269,7 +335,11 @@ public class DashboardService : IDashboardService
         // Cashier payments
         var cashierPaymentsQuery = _paymentRepository.Query()
             .Include(p => p.Invoice)
-            .Where(p => p.Invoice.CashierId == targetCashierId && p.CreatedAtUtc >= targetDate && p.CreatedAtUtc < nextDay && p.PaymentStatus == PaymentStatus.Paid);
+            .Where(p => p.Invoice.CashierId == targetCashierId
+                        && (!shopId.HasValue || p.Invoice.ShopId == shopId.Value)
+                        && p.CreatedAtUtc >= targetDate
+                        && p.CreatedAtUtc < nextDay
+                        && p.PaymentStatus == PaymentStatus.Paid);
 
         var cashCollected = await cashierPaymentsQuery
             .Where(p => p.PaymentMode == PaymentMode.Cash)
@@ -284,13 +354,13 @@ public class DashboardService : IDashboardService
             .SumAsync(p => (decimal?)p.Amount, cancellationToken) ?? 0m;
 
         var heldBillsCount = await _invoiceRepository.CountAsync(
-            i => i.CashierId == targetCashierId && i.InvoiceStatus == InvoiceStatus.Held, 
+            i => i.CashierId == targetCashierId && (!shopId.HasValue || i.ShopId == shopId.Value) && i.InvoiceStatus == InvoiceStatus.Held, 
             cancellationToken);
 
         var recentTransactions = await _invoiceRepository.Query()
             .Include(i => i.Customer)
             .Include(i => i.Payments)
-            .Where(i => i.CashierId == targetCashierId)
+            .Where(i => i.CashierId == targetCashierId && (!shopId.HasValue || i.ShopId == shopId.Value))
             .OrderByDescending(i => i.InvoiceDateUtc)
             .Take(10)
             .Select(i => new RecentTransactionDto(
@@ -306,12 +376,27 @@ public class DashboardService : IDashboardService
             ))
             .ToListAsync(cancellationToken);
 
-        const decimal openingFloat = 1000.00m;
+        decimal openingFloat = 0m;
+        DateTime shiftStart = targetDate.AddHours(9);
+        if (_cashRegisterRepository != null)
+        {
+            var regQuery = _cashRegisterRepository.Query()
+                .AsNoTracking()
+                .Where(c => c.CashierId == targetCashierId && c.OpeningTimeUtc >= targetDate && c.OpeningTimeUtc < nextDay);
+            if (shopId.HasValue)
+                regQuery = regQuery.Where(c => c.ShopId == shopId.Value);
+            var register = await regQuery.OrderByDescending(c => c.OpeningTimeUtc).FirstOrDefaultAsync(cancellationToken);
+            if (register != null)
+            {
+                openingFloat = register.OpeningFloat;
+                shiftStart = register.OpeningTimeUtc;
+            }
+        }
         var totalCollected = cashCollected + upiCollected + cardCollected;
         var cashOnHand = openingFloat + cashCollected;
 
         var shiftSummary = new ShiftSummaryDto(
-            targetDate.AddHours(9),
+            shiftStart,
             openingFloat,
             totalCollected,
             cashOnHand,
@@ -332,6 +417,8 @@ public class DashboardService : IDashboardService
             shiftSummary
         );
 
+        _memoryCache?.Set(cacheKey, dto, TimeSpan.FromSeconds(5));
+
         return ApiResponse<CashierDashboardDto>.Ok(dto);
     }
 
@@ -350,6 +437,17 @@ public class DashboardService : IDashboardService
 
         var query = _invoiceRepository.Query()
             .Where(i => i.InvoiceDateUtc >= startDate && i.InvoiceStatus != InvoiceStatus.Cancelled);
+
+        if (_currentUserService.Role != RoleConstants.SAdmin && _currentUserService.CompanyId.HasValue)
+        {
+            var cid = _currentUserService.CompanyId.Value;
+            query = query.Where(i => i.CompanyId == cid);
+        }
+        if (_currentUserService.Role == RoleConstants.Cashier && _currentUserService.ShopId.HasValue)
+        {
+            var sid = _currentUserService.ShopId.Value;
+            query = query.Where(i => i.ShopId == sid);
+        }
 
         var totalInvoices = await query.CountAsync(cancellationToken);
         var totalSales = await query.SumAsync(i => (decimal?)i.GrandTotal, cancellationToken) ?? 0m;
@@ -381,7 +479,19 @@ public class DashboardService : IDashboardService
         };
 
         var query = _paymentRepository.Query()
+            .Include(p => p.Invoice)
             .Where(p => p.CreatedAtUtc >= startDate && p.PaymentStatus == PaymentStatus.Paid);
+
+        if (_currentUserService.Role != RoleConstants.SAdmin && _currentUserService.CompanyId.HasValue)
+        {
+            var cid = _currentUserService.CompanyId.Value;
+            query = query.Where(p => p.Invoice.CompanyId == cid);
+        }
+        if (_currentUserService.Role == RoleConstants.Cashier && _currentUserService.ShopId.HasValue)
+        {
+            var sid = _currentUserService.ShopId.Value;
+            query = query.Where(p => p.Invoice.ShopId == sid);
+        }
 
         var cash = await query.Where(p => p.PaymentMode == PaymentMode.Cash).SumAsync(p => (decimal?)p.Amount, cancellationToken) ?? 0m;
         var upi = await query.Where(p => p.PaymentMode == PaymentMode.UPI).SumAsync(p => (decimal?)p.Amount, cancellationToken) ?? 0m;
@@ -416,6 +526,17 @@ public class DashboardService : IDashboardService
             .Include(i => i.Cashier)
             .Include(i => i.Payments)
             .AsNoTracking();
+
+        if (_currentUserService.Role != RoleConstants.SAdmin && _currentUserService.CompanyId.HasValue)
+        {
+            var cid = _currentUserService.CompanyId.Value;
+            query = query.Where(i => i.CompanyId == cid);
+        }
+        if (_currentUserService.Role == RoleConstants.Cashier && _currentUserService.ShopId.HasValue)
+        {
+            var sid = _currentUserService.ShopId.Value;
+            query = query.Where(i => i.ShopId == sid);
+        }
 
         if (cashierId.HasValue && cashierId.Value > 0)
         {

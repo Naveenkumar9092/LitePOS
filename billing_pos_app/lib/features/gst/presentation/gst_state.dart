@@ -68,6 +68,7 @@ class GstNotifier extends StateNotifier<GstState> {
   }
 
   Future<void> loadAll() async {
+    if (state.isLoading) return;
     state = state.copyWith(isLoading: true, errorMessage: null);
 
     final taxRes = await _repository.getTaxes();

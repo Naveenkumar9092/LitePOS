@@ -7,7 +7,8 @@ import "cart_state.dart";
 final billingRepositoryProvider = Provider<BillingRepository>((ref) {
   final dioClient = ref.watch(dioClientProvider);
   final db = ref.watch(appDatabaseProvider);
-  return BillingRepository(dioClient, db);
+  final storage = ref.watch(storageServiceProvider);
+  return BillingRepository(dioClient, db, storage);
 });
 
 class BillingState {
@@ -77,6 +78,7 @@ class BillingNotifier extends StateNotifier<BillingState> {
     required double paidAmount,
     required int paymentMode,
     String? transactionReference,
+    List<SplitPaymentEntry>? splitPayments,
   }) async {
     if (cart.isEmpty) {
       state = state.copyWith(errorMessage: "Cart cannot be empty for checkout.");
@@ -93,6 +95,7 @@ class BillingNotifier extends StateNotifier<BillingState> {
         paidAmount: paidAmount,
         paymentMode: paymentMode,
         transactionReference: transactionReference,
+        splitPayments: splitPayments,
       );
 
       // Clear the cart on successful checkout

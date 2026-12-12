@@ -5,6 +5,7 @@ import "../../../core/database/app_database.dart";
 import "../../../core/database/database_tables.dart";
 import "../../../core/network/dio_client.dart";
 import "../models/dashboard_models.dart";
+import "../models/sadmin_monitoring_models.dart";
 
 class DashboardRepository {
   final DioClient _dioClient;
@@ -13,20 +14,58 @@ class DashboardRepository {
   DashboardRepository(this._dioClient, this._db);
 
   Future<SAdminDashboardModel> getSAdminDashboard() async {
-    // 1. FAST LOCAL-FIRST: Load local metrics from SQLite (< 2ms)
-    final local = await _getLocalSAdminDashboard();
-
-    // 2. Fetch remote live metrics from server
+    // SAdmin works strictly online: fetch directly from server without offline fallback
     try {
-      final response = await _dioClient.get(ApiEndpoints.dashboardSAdmin);
+      final response = await _dioClient.get(ApiEndpoints.dashboardSAdmin).timeout(const Duration(seconds: 20));
       if (response.success && response.data != null) {
         return SAdminDashboardModel.fromJson(response.data as Map<String, dynamic>);
+      } else {
+        throw Exception(response.message.isNotEmpty ? response.message : "Failed to retrieve Super Admin dashboard data.");
       }
-    } catch (_) {
-      // Offline fallback: Return local SQLite numbers
+    } catch (e) {
+      if (e is TimeoutException) {
+        throw Exception("Server connection timed out. Please check your internet connection and try again.");
+      }
+      throw Exception("Super Administrator requires an active internet connection. Please connect to the internet.");
     }
+  }
 
-    return local;
+  Future<SAdminPlatformMonitoringOverview?> getSAdminMonitoringOverview() async {
+    try {
+      final response = await _dioClient.get(ApiEndpoints.sadminMonitoringOverview).timeout(const Duration(seconds: 15));
+      if (response.success && response.data != null) {
+        return SAdminPlatformMonitoringOverview.fromJson(response.data as Map<String, dynamic>);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<List<LoginHistoryItem>> getSAdminLoginHistory({int limit = 25}) async {
+    try {
+      final response = await _dioClient
+          .get(ApiEndpoints.sadminMonitoringLoginHistory, queryParameters: {"limit": limit})
+          .timeout(const Duration(seconds: 15));
+      if (response.success && response.data != null && response.data is List) {
+        return (response.data as List<dynamic>)
+            .map((e) => LoginHistoryItem.fromJson(e as Map<String, dynamic>))
+            .toList();
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<List<PlatformAuditLogItem>> getSAdminAuditLogs({int limit = 25}) async {
+    try {
+      final response = await _dioClient
+          .get(ApiEndpoints.sadminMonitoringAuditLogs, queryParameters: {"limit": limit})
+          .timeout(const Duration(seconds: 15));
+      if (response.success && response.data != null && response.data is List) {
+        return (response.data as List<dynamic>)
+            .map((e) => PlatformAuditLogItem.fromJson(e as Map<String, dynamic>))
+            .toList();
+      }
+    } catch (_) {}
+    return const [];
   }
 
   Future<AdminDashboardModel> getAdminDashboard({DateTime? date}) async {
@@ -148,96 +187,6 @@ class DashboardRepository {
 
   // --- Local SQLite Aggregation (Offline-First) ---
 
-  Future<SAdminDashboardModel> _getLocalSAdminDashboard() async {
-    try {
-      final db = await _db.database;
-      final shopRows = await db.query(DatabaseTables.localShop, limit: 1);
-      final companyRows = await db.query(DatabaseTables.localCompany, limit: 1);
-      final userCount = Sqflite.firstIntValue(
-            await db.rawQuery("SELECT COUNT(*) FROM ${DatabaseTables.localUser}"),
-          ) ??
-          0;
-      final activeUserCount = Sqflite.firstIntValue(
-            await db.rawQuery("SELECT COUNT(*) FROM ${DatabaseTables.localUser} WHERE IsActive = 1"),
-          ) ??
-          0;
-      final invoiceCount = Sqflite.firstIntValue(
-            await db.rawQuery("SELECT COUNT(*) FROM ${DatabaseTables.localInvoice}"),
-          ) ??
-          0;
-      final salesSumResult = await db.rawQuery(
-        "SELECT SUM(GrandTotal) as Total FROM ${DatabaseTables.localInvoice} WHERE InvoiceStatus != 3",
-      );
-      final totalSales = (salesSumResult.first["Total"] as num?)?.toDouble() ?? 0.0;
-      final pendingSync = Sqflite.firstIntValue(
-            await db.rawQuery("SELECT COUNT(*) FROM ${DatabaseTables.localSyncOutbox} WHERE SyncStatus = 1"),
-          ) ??
-          0;
-
-      final shopName = shopRows.isNotEmpty ? (shopRows.first["ShopName"] as String? ?? "Main Outlet") : "Main Outlet";
-      final companyName = companyRows.isNotEmpty ? (companyRows.first["CompanyName"] as String? ?? "PulsePOS Store") : "PulsePOS Store";
-
-      return SAdminDashboardModel(
-        shop: ShopInfoModel(
-          companyId: 1,
-          companyName: companyName,
-          shopId: 1,
-          shopName: shopName,
-          businessType: "Retail & Billing",
-          currencyCode: "INR",
-          contactNumber: "",
-          email: "",
-        ),
-        totalUsers: userCount,
-        activeUsers: activeUserCount,
-        registeredDevices: 1,
-        offlineDevices: 0,
-        syncFailures: 0,
-        totalInvoicesAllTime: invoiceCount,
-        totalSalesAllTime: totalSales,
-        appHealth: AppHealthModel(
-          status: "Healthy (Cloud Connected)",
-          databaseConnection: "Local DB Operational",
-          localDbStatus: "Operational",
-          pendingSyncRecords: pendingSync,
-          serverTimeUtc: DateTime.now().toUtc().toIso8601String(),
-        ),
-        recentAuditActivities: [
-          "Local-First SQLite Database Active",
-          "Background cloud sync engine initialized",
-        ],
-      );
-    } catch (_) {
-      return SAdminDashboardModel(
-        shop: ShopInfoModel(
-          companyId: 1,
-          companyName: "PulsePOS Store",
-          shopId: 1,
-          shopName: "Main Outlet",
-          businessType: "Retail & Billing",
-          currencyCode: "INR",
-          contactNumber: "",
-          email: "",
-        ),
-        totalUsers: 1,
-        activeUsers: 1,
-        registeredDevices: 1,
-        offlineDevices: 0,
-        syncFailures: 0,
-        totalInvoicesAllTime: 0,
-        totalSalesAllTime: 0.0,
-        appHealth: AppHealthModel(
-          status: "Offline",
-          databaseConnection: "Local DB Only",
-          localDbStatus: "Operational",
-          pendingSyncRecords: 0,
-          serverTimeUtc: DateTime.now().toUtc().toIso8601String(),
-        ),
-        recentAuditActivities: [],
-      );
-    }
-  }
-
   Future<AdminDashboardModel> _getLocalAdminDashboard({DateTime? date}) async {
     try {
       final db = await _db.database;
@@ -287,6 +236,36 @@ class DashboardRepository {
 
       final recentTx = await _getLocalRecentTransactions(limit: 5);
 
+      // Compute actual hourly and daily buckets from local SQLite invoices (no synthetic ratios)
+      final hourlyRows = await db.rawQuery(
+        "SELECT substr(InvoiceDateUTC, 12, 2) as Hr, SUM(GrandTotal) as Amt, COUNT(*) as Cnt "
+        "FROM ${DatabaseTables.localInvoice} "
+        "WHERE InvoiceStatus != 3 AND InvoiceStatus != 4 "
+        "GROUP BY Hr ORDER BY Hr ASC",
+      );
+      final hourlyTrend = hourlyRows.map((r) {
+        final hr = (r["Hr"]?.toString() ?? "00").padLeft(2, "0");
+        return SalesGraphPointModel(
+          label: "$hr:00",
+          amount: (r["Amt"] as num?)?.toDouble() ?? 0.0,
+          invoiceCount: (r["Cnt"] as num?)?.toInt() ?? 0,
+        );
+      }).toList();
+
+      final dailyRows = await db.rawQuery(
+        "SELECT substr(InvoiceDateUTC, 1, 10) as Day, SUM(GrandTotal) as Amt, COUNT(*) as Cnt "
+        "FROM ${DatabaseTables.localInvoice} "
+        "WHERE InvoiceStatus != 3 AND InvoiceStatus != 4 "
+        "GROUP BY Day ORDER BY Day DESC LIMIT 7",
+      );
+      final dailyTrend = dailyRows.reversed.map((r) {
+        return SalesGraphPointModel(
+          label: r["Day"]?.toString() ?? "",
+          amount: (r["Amt"] as num?)?.toDouble() ?? 0.0,
+          invoiceCount: (r["Cnt"] as num?)?.toInt() ?? 0,
+        );
+      }).toList();
+
       return AdminDashboardModel(
         salesSummary: SalesSummaryModel(
           totalSales: totalSales,
@@ -309,17 +288,8 @@ class DashboardRepository {
         totalCustomers: customerCount,
         completedOrders: invoiceCount,
         cancelledOrders: 0,
-        dailySalesTrend: [
-          SalesGraphPointModel(label: "10:00", amount: totalSales * 0.2, invoiceCount: 2),
-          SalesGraphPointModel(label: "12:00", amount: totalSales * 0.35, invoiceCount: 4),
-          SalesGraphPointModel(label: "15:00", amount: totalSales * 0.25, invoiceCount: 3),
-          SalesGraphPointModel(label: "18:00", amount: totalSales * 0.2, invoiceCount: 2),
-        ],
-        monthlySalesTrend: [
-          SalesGraphPointModel(label: "Day 1", amount: totalSales * 0.6, invoiceCount: 5),
-          SalesGraphPointModel(label: "Day 2", amount: totalSales * 0.8, invoiceCount: 7),
-          SalesGraphPointModel(label: "Day 3", amount: totalSales, invoiceCount: invoiceCount),
-        ],
+        dailySalesTrend: hourlyTrend,
+        monthlySalesTrend: dailyTrend,
         cashierBreakdown: [
           CashierSalesModel(
             cashierId: 1,

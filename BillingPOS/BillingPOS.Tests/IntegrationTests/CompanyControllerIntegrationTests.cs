@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using BillingPOS.Application.DTOs;
 using BillingPOS.Domain.Enums;
@@ -19,6 +20,16 @@ public class CompanyControllerIntegrationTests : IClassFixture<WebApplicationFac
     [Fact]
     public async Task SetupAndManageCompanyLifecycle_SucceedsEndToEnd()
     {
+        // 0. Unauthenticated access must be rejected with 401
+        var unauthResponse = await _client.GetAsync("/api/v1/company/profile");
+        unauthResponse.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        // Authenticate as seeded SAdmin
+        var loginResp = await _client.PostAsJsonAsync("/api/v1/auth/login", new LoginRequestDto("sadmin", "SAdmin@123!"));
+        loginResp.StatusCode.Should().Be(HttpStatusCode.OK);
+        var loginData = await loginResp.Content.ReadFromJsonAsync<ApiResponse<LoginResponseDto>>();
+        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", loginData!.Data!.AccessToken);
+
         var setupDto = new CompanySetupRequestDto
         {
             CompanyName = "Grand Food Court",

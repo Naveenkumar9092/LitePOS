@@ -77,11 +77,29 @@ public class BillingService : IBillingService
             long targetCompanyId = _currentUserService.CompanyId ?? 1;
             var company = await _companyRepository.GetByIdAsync(targetCompanyId, cancellationToken)
                 ?? await _companyRepository.Query().FirstOrDefaultAsync(cancellationToken);
-            var shop = await _shopRepository.FirstOrDefaultAsync(s => s.CompanyId == targetCompanyId, cancellationToken)
-                ?? await _shopRepository.Query().FirstOrDefaultAsync(cancellationToken);
-            if (company == null || shop == null)
+            if (company == null)
             {
                 return ApiResponse<InvoiceDto>.FailureResult("Shop setup is required before creating invoices.");
+            }
+
+            Shop? shop = null;
+            if (_currentUserService.ShopId.HasValue && _currentUserService.ShopId.Value > 0)
+            {
+                shop = await _shopRepository.FirstOrDefaultAsync(
+                    s => s.Id == _currentUserService.ShopId.Value && s.CompanyId == company.Id && s.IsActive,
+                    cancellationToken);
+            }
+            shop ??= await _shopRepository.FirstOrDefaultAsync(s => s.CompanyId == company.Id && s.IsActive, cancellationToken)
+                ?? await _shopRepository.Query().FirstOrDefaultAsync(cancellationToken);
+            if (shop == null)
+            {
+                return ApiResponse<InvoiceDto>.FailureResult("Shop setup is required before creating invoices.");
+            }
+
+            if (_currentUserService.Role == RoleConstants.Cashier &&
+                (!_currentUserService.ShopId.HasValue || shop.Id != _currentUserService.ShopId.Value || !shop.IsActive))
+            {
+                return ApiResponse<InvoiceDto>.FailureResult("Your assigned branch is inactive or unavailable for billing.");
             }
 
             long cashierId = _currentUserService.UserId ?? 1;
@@ -105,6 +123,11 @@ public class BillingService : IBillingService
                 if (!products.TryGetValue(itemDto.ProductId, out var product))
                 {
                     return ApiResponse<InvoiceDto>.FailureResult($"Product with ID {itemDto.ProductId} was not found.");
+                }
+
+                if (_currentUserService.Role != RoleConstants.SAdmin && _currentUserService.CompanyId.HasValue && product.CompanyId != company.Id)
+                {
+                    return ApiResponse<InvoiceDto>.FailureResult($"Product with ID {itemDto.ProductId} does not belong to your company.");
                 }
 
                 if (!product.IsAvailable || !product.IsActive)
@@ -172,6 +195,7 @@ public class BillingService : IBillingService
             {
                 InvoiceGuid = Guid.NewGuid(),
                 InvoiceNumber = invoiceNumber,
+                AppId = _currentUserService.AppId ?? company.AppId,
                 CompanyId = company.Id,
                 ShopId = shop.Id,
                 CustomerId = customer?.Id,
@@ -248,10 +272,14 @@ public class BillingService : IBillingService
                 .Include(i => i.Payments)
                 .AsQueryable();
 
-            // Multi-Tenant Isolation
+            // Multi-Tenant & Branch Isolation
             if (_currentUserService.Role != RoleConstants.SAdmin && _currentUserService.CompanyId.HasValue)
             {
                 query = query.Where(i => i.CompanyId == _currentUserService.CompanyId.Value);
+            }
+            if (_currentUserService.Role == RoleConstants.Cashier && _currentUserService.ShopId.HasValue)
+            {
+                query = query.Where(i => i.ShopId == _currentUserService.ShopId.Value);
             }
 
             if (status.HasValue)
@@ -326,24 +354,46 @@ public class BillingService : IBillingService
                 return ApiResponse<InvoiceDto>.FailureResult("Validation failed.", errors);
             }
 
-            var company = await _companyRepository.Query().FirstOrDefaultAsync(cancellationToken);
-            var shop = await _shopRepository.Query().FirstOrDefaultAsync(cancellationToken);
-            if (company == null || shop == null)
+            var companyId = _currentUserService.CompanyId ?? 0;
+            if (companyId <= 0)
             {
-                return ApiResponse<InvoiceDto>.FailureResult("Shop setup is required before holding bills.");
+                return ApiResponse<InvoiceDto>.FailureResult("Authenticated company context is required.");
             }
 
-            long cashierId = _currentUserService.UserId ?? 1;
-            var deviceId = !string.IsNullOrWhiteSpace(dto.DeviceId) ? dto.DeviceId.Trim() : "POS-TERMINAL-01";
+            var company = await _companyRepository.FirstOrDefaultAsync(c => c.Id == companyId && c.IsActive, cancellationToken);
+            Shop? shop = null;
+            if (_currentUserService.ShopId.HasValue && _currentUserService.ShopId.Value > 0)
+            {
+                var sid = _currentUserService.ShopId.Value;
+                shop = await _shopRepository.FirstOrDefaultAsync(s => s.Id == sid && s.CompanyId == companyId && s.IsActive, cancellationToken);
+            }
+            else
+            {
+                shop = await _shopRepository.FirstOrDefaultAsync(s => s.CompanyId == companyId && s.IsActive && s.IsDefault, cancellationToken)
+                       ?? await _shopRepository.FirstOrDefaultAsync(s => s.CompanyId == companyId && s.IsActive, cancellationToken);
+            }
+
+            if (company == null || shop == null)
+            {
+                return ApiResponse<InvoiceDto>.FailureResult("Active company/branch setup is required before holding bills.");
+            }
+
+            if (!_currentUserService.UserId.HasValue || _currentUserService.UserId.Value <= 0)
+            {
+                return ApiResponse<InvoiceDto>.FailureResult("Authenticated user context is required.");
+            }
+
+            long cashierId = _currentUserService.UserId.Value;
+            var deviceId = !string.IsNullOrWhiteSpace(dto.DeviceId) ? dto.DeviceId.Trim() : (_currentUserService.DeviceId ?? "POS-TERMINAL-01");
 
             var today = _dateTimeService.UtcNow.Date;
             var todayCount = await _invoiceRepository.Query()
-                .CountAsync(i => i.CreatedAtUtc >= today, cancellationToken);
+                .CountAsync(i => i.CompanyId == company.Id && i.CreatedAtUtc >= today, cancellationToken);
             var invoiceNumber = $"HOLD-{_dateTimeService.UtcNow:yyyyMMdd}-{(todayCount + 1):D4}";
 
             var productIds = dto.Items.Select(i => i.ProductId).Distinct().ToList();
             var products = await _productRepository.Query()
-                .Where(p => productIds.Contains(p.Id))
+                .Where(p => p.CompanyId == company.Id && productIds.Contains(p.Id))
                 .ToDictionaryAsync(p => p.Id, cancellationToken);
 
             decimal subTotal = 0;
@@ -384,6 +434,7 @@ public class BillingService : IBillingService
             {
                 InvoiceGuid = Guid.NewGuid(),
                 InvoiceNumber = invoiceNumber,
+                AppId = _currentUserService.AppId ?? company.AppId,
                 CompanyId = company.Id,
                 ShopId = shop.Id,
                 CustomerId = dto.CustomerId,
@@ -423,14 +474,25 @@ public class BillingService : IBillingService
     {
         try
         {
-            var items = await _invoiceRepository.Query()
+            var query = _invoiceRepository.Query()
                 .Include(i => i.Company)
                 .Include(i => i.Shop)
                 .Include(i => i.Customer)
                 .Include(i => i.Cashier)
                 .Include(i => i.Items)
                 .Include(i => i.Payments)
-                .Where(i => i.InvoiceStatus == InvoiceStatus.Held)
+                .Where(i => i.InvoiceStatus == InvoiceStatus.Held);
+
+            if (_currentUserService.Role != RoleConstants.SAdmin && _currentUserService.CompanyId.HasValue)
+            {
+                query = query.Where(i => i.CompanyId == _currentUserService.CompanyId.Value);
+            }
+            if (_currentUserService.Role == RoleConstants.Cashier && _currentUserService.ShopId.HasValue)
+            {
+                query = query.Where(i => i.ShopId == _currentUserService.ShopId.Value);
+            }
+
+            var items = await query
                 .OrderByDescending(i => i.CreatedAtUtc)
                 .ToListAsync(cancellationToken);
 
@@ -449,7 +511,7 @@ public class BillingService : IBillingService
         try
         {
             var invoice = await _invoiceRepository.GetByIdAsync(invoiceId, cancellationToken);
-            if (invoice == null)
+            if (invoice == null || !HasTenantAccess(invoice))
             {
                 return ApiResponse<InvoiceDto>.FailureResult("Held bill not found.");
             }
@@ -481,7 +543,7 @@ public class BillingService : IBillingService
             }
 
             var invoice = await _invoiceRepository.GetByIdAsync(invoiceId, cancellationToken);
-            if (invoice == null)
+            if (invoice == null || !HasTenantAccess(invoice))
             {
                 return ApiResponse<bool>.FailureResult("Invoice not found.");
             }
@@ -538,9 +600,17 @@ public class BillingService : IBillingService
             .Include(i => i.Payments)
             .FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken);
 
-        if (invoice == null) return null;
+        if (invoice == null || !HasTenantAccess(invoice)) return null;
 
         return MapEntityToDto(invoice);
+    }
+
+    private bool HasTenantAccess(Invoice invoice)
+    {
+        if (_currentUserService.Role == RoleConstants.SAdmin) return true;
+        if (_currentUserService.CompanyId.HasValue && invoice.CompanyId != _currentUserService.CompanyId.Value) return false;
+        if (_currentUserService.Role == RoleConstants.Cashier && _currentUserService.ShopId.HasValue && invoice.ShopId != _currentUserService.ShopId.Value) return false;
+        return true;
     }
 
     private static InvoiceDto MapEntityToDto(Invoice invoice)

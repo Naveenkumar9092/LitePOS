@@ -1,9 +1,12 @@
 using BillingPOS.Application.DTOs;
 using BillingPOS.Application.Interfaces;
+using BillingPOS.Domain.Constants;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace BillingPOS.Api.Controllers;
 
+[Authorize]
 public class CompanyController : BaseApiController
 {
     private readonly ICompanyService _companyService;
@@ -14,10 +17,27 @@ public class CompanyController : BaseApiController
     }
 
     [HttpPost("setup")]
+    [Authorize(Roles = RoleConstants.SAdmin)]
     public async Task<IActionResult> SetupCompany([FromBody] CompanySetupRequestDto request, CancellationToken cancellationToken)
     {
         var result = await _companyService.SetupCompanyAsync(request, cancellationToken);
         return CreatedResponse("/api/v1/company/profile", result, "Company and Shop registered successfully.");
+    }
+
+    [HttpGet("all")]
+    [Authorize(Roles = RoleConstants.SAdmin)]
+    public async Task<IActionResult> GetAllCompanies(CancellationToken cancellationToken)
+    {
+        var result = await _companyService.GetAllCompaniesAsync(cancellationToken);
+        return OkResponse(result, "Companies retrieved successfully.");
+    }
+
+    [HttpPatch("{id:long}/status")]
+    [Authorize(Roles = RoleConstants.SAdmin)]
+    public async Task<IActionResult> UpdateCompanyStatus(long id, [FromBody] UpdateApplicationStatusDto request, CancellationToken cancellationToken)
+    {
+        var result = await _companyService.UpdateCompanyStatusAsync(id, request.IsActive, cancellationToken);
+        return OkResponse(result, $"Company {(request.IsActive ? "activated" : "deactivated")} successfully.");
     }
 
     [HttpGet("profile")]
@@ -28,6 +48,7 @@ public class CompanyController : BaseApiController
     }
 
     [HttpPut("profile")]
+    [Authorize(Roles = $"{RoleConstants.SAdmin},{RoleConstants.Admin}")]
     public async Task<IActionResult> UpdateProfile([FromBody] UpdateCompanyProfileDto request, CancellationToken cancellationToken)
     {
         var result = await _companyService.UpdateCompanyProfileAsync(request, cancellationToken);
@@ -42,6 +63,7 @@ public class CompanyController : BaseApiController
     }
 
     [HttpPut("configuration")]
+    [Authorize(Roles = $"{RoleConstants.SAdmin},{RoleConstants.Admin}")]
     public async Task<IActionResult> UpdateConfiguration([FromBody] UpdateShopConfigurationDto request, CancellationToken cancellationToken)
     {
         var result = await _companyService.UpdateShopConfigurationAsync(request, cancellationToken);
@@ -49,6 +71,7 @@ public class CompanyController : BaseApiController
     }
 
     [HttpPost("logo")]
+    [Authorize(Roles = $"{RoleConstants.SAdmin},{RoleConstants.Admin}")]
     public async Task<IActionResult> UploadLogo(IFormFile file, CancellationToken cancellationToken)
     {
         if (file == null || file.Length == 0)

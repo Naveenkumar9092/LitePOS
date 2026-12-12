@@ -1,9 +1,11 @@
+using System.ComponentModel.DataAnnotations.Schema;
 using BillingPOS.Domain.Enums;
 
 namespace BillingPOS.Domain.Entities;
 
 public class Company : AuditableEntity<long>
 {
+    public long AppId { get; set; } = 1;
     public string CompanyName { get; set; } = string.Empty;
     public string? LegalName { get; set; }
     public BusinessType BusinessType { get; set; } = BusinessType.Cafe;
@@ -14,8 +16,12 @@ public class Company : AuditableEntity<long>
     public string? Website { get; set; }
     public string? LogoStorageKey { get; set; }
 
-    // Navigation property - Only one shop supported in this system
-    public virtual Shop? Shop { get; set; }
+    // Navigation properties - Multi-branch (1 Company -> N Shops/Branches)
+    public virtual PosApplication? Application { get; set; }
+    public virtual ICollection<Shop> Shops { get; set; } = new List<Shop>();
     public virtual ICollection<User> Users { get; set; } = new List<User>();
+
+    [NotMapped]
+    public Shop? Shop => Shops.FirstOrDefault(s => s.IsActive) ?? Shops.FirstOrDefault();
 }
 

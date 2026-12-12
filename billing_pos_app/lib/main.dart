@@ -60,6 +60,7 @@ void main() async {
       final map = jsonDecode(userJson) as Map<String, dynamic>;
       final user = UserModel.fromJson(map);
       savedUser = user;
+      currentAuthUserNotifier.value = user;
       if (user.isCashier) {
         initialRoute = RouteNames.posBilling;
       } else if (user.isSAdmin) {

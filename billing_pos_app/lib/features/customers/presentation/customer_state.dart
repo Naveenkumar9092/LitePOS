@@ -71,9 +71,11 @@ class CustomerNotifier extends StateNotifier<CustomerState> {
   }
 
   Future<void> loadCustomers({String? search, int page = 1}) async {
+    final query = search ?? state.searchQuery;
+    if (state.isLoading && query == state.searchQuery && page == state.page) return;
+
     state = state.copyWith(isLoading: true, errorMessage: null);
 
-    final query = search ?? state.searchQuery;
     final res = await _repository.getCustomers(
       search: query.isEmpty ? null : query,
       page: page,

@@ -39,7 +39,7 @@ class UserModel {
   factory UserModel.fromJson(Map<String, dynamic> json) {
     return UserModel(
       id: (json["id"] as num).toInt(),
-      companyId: (json["companyId"] as num?)?.toInt() ?? 1,
+      companyId: (json["companyId"] as num?)?.toInt() ?? 0,
       companyName: json["companyName"]?.toString(),
       shopId: (json["shopId"] as num?)?.toInt(),
       fullName: json["fullName"]?.toString() ?? "",

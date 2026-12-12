@@ -61,13 +61,23 @@ public class SyncService : ISyncService
     public async Task<DeviceStatusDto> RegisterDeviceAsync(RegisterDeviceDto dto, CancellationToken cancellationToken = default)
     {
         var now = _dateTimeService.UtcNow;
+        var companyId = _currentUserService.CompanyId;
+        var shopId = _currentUserService.ShopId;
+        var isSAdmin = string.Equals(_currentUserService.Role, "SAdmin", StringComparison.OrdinalIgnoreCase);
+
         var device = await _deviceRepository.GetByIdAsync(dto.DeviceId, cancellationToken);
 
         if (device != null)
         {
+            if (!isSAdmin && companyId.HasValue && device.CompanyId.HasValue && device.CompanyId.Value != companyId.Value)
+            {
+                throw new UnauthorizedAccessException("Device belongs to another company.");
+            }
             device.DeviceName = dto.DeviceName;
             device.AppVersion = dto.AppVersion;
             device.IsOnline = dto.IsOnline;
+            if (!device.CompanyId.HasValue && companyId.HasValue) device.CompanyId = companyId;
+            if (!device.ShopId.HasValue && shopId.HasValue) device.ShopId = shopId;
             _deviceRepository.Update(device);
         }
         else
@@ -75,6 +85,8 @@ public class SyncService : ISyncService
             device = new Device
             {
                 Id = dto.DeviceId,
+                CompanyId = companyId,
+                ShopId = shopId,
                 DeviceName = dto.DeviceName,
                 AppVersion = dto.AppVersion,
                 IsOnline = dto.IsOnline,
@@ -103,6 +115,10 @@ public class SyncService : ISyncService
         if (device == null)
             return null;
 
+        var isSAdmin = string.Equals(_currentUserService.Role, "SAdmin", StringComparison.OrdinalIgnoreCase);
+        if (!isSAdmin && _currentUserService.CompanyId.HasValue && device.CompanyId.HasValue && device.CompanyId.Value != _currentUserService.CompanyId.Value)
+            return null;
+
         return new DeviceStatusDto(
             device.Id,
             device.DeviceName,
@@ -121,6 +137,19 @@ public class SyncService : ISyncService
         var syncedCustomers = new List<SyncedEntityMappingDto>();
         var syncedInvoices = new List<SyncedEntityMappingDto>();
 
+        var appId = _currentUserService.AppId ?? 1;
+        var companyId = _currentUserService.CompanyId ?? 0;
+        var shopId = _currentUserService.ShopId ?? 0;
+        var userId = _currentUserService.UserId ?? 0;
+        if (companyId <= 0)
+        {
+            throw new UnauthorizedAccessException("Authenticated company context is required for sync push.");
+        }
+        if (shopId <= 0)
+        {
+            shopId = 1; // Fallback only if company-level admin pushes without explicit branch claim
+        }
+
         // 1. Process Offline Customers
         var customerGuidMap = new Dictionary<Guid, long>();
         if (request.Customers != null)
@@ -131,7 +160,7 @@ public class SyncService : ISyncService
                 {
                     // Check duplicate GUID
                     var existingGuid = await _customerRepository.Query()
-                        .FirstOrDefaultAsync(c => c.CustomerGuid == custDto.CustomerGuid, cancellationToken);
+                        .FirstOrDefaultAsync(c => c.CompanyId == companyId && c.CustomerGuid == custDto.CustomerGuid, cancellationToken);
 
                     if (existingGuid != null)
                     {
@@ -140,9 +169,9 @@ public class SyncService : ISyncService
                         continue;
                     }
 
-                    // Check duplicate Mobile
+                    // Check duplicate Mobile within company
                     var existingMobile = await _customerRepository.Query()
-                        .FirstOrDefaultAsync(c => c.MobileNumber == custDto.MobileNumber, cancellationToken);
+                        .FirstOrDefaultAsync(c => c.CompanyId == companyId && c.MobileNumber == custDto.MobileNumber, cancellationToken);
 
                     if (existingMobile != null)
                     {
@@ -153,6 +182,8 @@ public class SyncService : ISyncService
 
                     var newCustomer = new Customer
                     {
+                        CompanyId = companyId,
+                        ShopId = _currentUserService.ShopId,
                         CustomerGuid = custDto.CustomerGuid,
                         CustomerName = custDto.CustomerName,
                         MobileNumber = custDto.MobileNumber,
@@ -207,9 +238,10 @@ public class SyncService : ISyncService
                     {
                         InvoiceGuid = invDto.InvoiceGuid,
                         InvoiceNumber = invDto.InvoiceNumber,
-                        CompanyId = 1,
-                        ShopId = 1,
-                        CashierId = invDto.CashierId > 0 ? invDto.CashierId : 1,
+                        AppId = appId,
+                        CompanyId = companyId,
+                        ShopId = shopId,
+                        CashierId = userId > 0 ? userId : (invDto.CashierId > 0 ? invDto.CashierId : 1),
                         CustomerId = resolvedCustomerId,
                         DeviceId = request.DeviceId,
                         InvoiceDateUtc = invDto.InvoiceDateUtc,
@@ -319,13 +351,21 @@ public class SyncService : ISyncService
         var watermark = request.LastSyncTimestampUtc;
 
         // 1. Company
+        var isSAdmin = string.Equals(_currentUserService.Role, "SAdmin", StringComparison.OrdinalIgnoreCase);
         long? companyId = _currentUserService.CompanyId;
+        if (!isSAdmin && (!companyId.HasValue || companyId.Value <= 0))
+        {
+            throw new UnauthorizedAccessException("Authenticated company context is required for sync pull.");
+        }
         Company? company = null;
         if (companyId.HasValue && companyId.Value > 0)
         {
-            company = await _companyRepository.Query().Include(c => c.Shop).FirstOrDefaultAsync(c => c.Id == companyId.Value, cancellationToken);
+            company = await _companyRepository.Query().Include(c => c.Shops).FirstOrDefaultAsync(c => c.Id == companyId.Value, cancellationToken);
         }
-        company ??= await _companyRepository.Query().Include(c => c.Shop).FirstOrDefaultAsync(cancellationToken);
+        else if (isSAdmin)
+        {
+            company = await _companyRepository.Query().Include(c => c.Shops).FirstOrDefaultAsync(cancellationToken);
+        }
         CompanyProfileDto? companyDto = null;
         if (company != null)
         {
@@ -367,8 +407,13 @@ public class SyncService : ISyncService
         }
 
         // 2. Categories
-        var categories = await _categoryRepository.Query().AsNoTracking()
-            .Where(c => c.IsActive)
+        var catQuery = _categoryRepository.Query().AsNoTracking()
+            .Where(c => c.IsActive);
+        if (companyId.HasValue && companyId.Value > 0)
+        {
+            catQuery = catQuery.Where(c => c.CompanyId == companyId.Value);
+        }
+        var categories = await catQuery
             .OrderBy(c => c.DisplayOrder)
             .Select(c => new CategoryDto(
                 c.Id,
@@ -417,8 +462,13 @@ public class SyncService : ISyncService
             .ToListAsync(cancellationToken);
 
         // 4. Taxes
-        var taxes = await _taxRepository.Query().AsNoTracking()
-            .Where(t => t.IsActive)
+        var taxQuery = _taxRepository.Query().AsNoTracking()
+            .Where(t => t.IsActive && !t.IsDeleted);
+        if (companyId.HasValue && companyId.Value > 0)
+        {
+            taxQuery = taxQuery.Where(t => t.CompanyId == companyId.Value);
+        }
+        var taxes = await taxQuery
             .Select(t => new TaxDto(
                 t.Id,
                 t.TaxName,
@@ -433,8 +483,13 @@ public class SyncService : ISyncService
             .ToListAsync(cancellationToken);
 
         // 5. HSN Codes
-        var hsns = await _hsnSacRepository.Query().AsNoTracking()
-            .Where(h => h.IsActive)
+        var hsnQuery = _hsnSacRepository.Query().AsNoTracking()
+            .Where(h => h.IsActive && !h.IsDeleted);
+        if (companyId.HasValue && companyId.Value > 0)
+        {
+            hsnQuery = hsnQuery.Where(h => h.CompanyId == companyId.Value);
+        }
+        var hsns = await hsnQuery
             .Select(h => new HsnSacDto(
                 h.Id,
                 h.Code,
@@ -446,7 +501,12 @@ public class SyncService : ISyncService
             .ToListAsync(cancellationToken);
 
         // 6. GST Configuration
-        var gstConfig = await _gstConfigRepository.Query().AsNoTracking().FirstOrDefaultAsync(cancellationToken);
+        var gstConfigQuery = _gstConfigRepository.Query().AsNoTracking().Where(g => !g.IsDeleted);
+        if (companyId.HasValue && companyId.Value > 0)
+        {
+            gstConfigQuery = gstConfigQuery.Where(g => g.CompanyId == companyId.Value);
+        }
+        var gstConfig = await gstConfigQuery.FirstOrDefaultAsync(cancellationToken);
         GstConfigurationDto? gstConfigDto = null;
         if (gstConfig != null)
         {
@@ -467,8 +527,12 @@ public class SyncService : ISyncService
             );
         }
 
-        // 7. Customers (Filtered by watermark if provided)
+        // 7. Customers (Filtered by company & watermark if provided)
         var customerQuery = _customerRepository.Query().AsNoTracking().Where(c => c.IsActive);
+        if (companyId.HasValue && companyId.Value > 0)
+        {
+            customerQuery = customerQuery.Where(c => c.CompanyId == companyId.Value);
+        }
         if (watermark.HasValue)
         {
             customerQuery = customerQuery.Where(c => c.CreatedAtUtc >= watermark.Value || (c.UpdatedAtUtc.HasValue && c.UpdatedAtUtc >= watermark.Value));

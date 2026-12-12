@@ -7,7 +7,9 @@ public record ReportDateRangeFilterDto(
     DateTime? ToDateUtc = null,
     long? CashierId = null,
     long? CategoryId = null,
-    PaymentMode? PaymentMode = null);
+    PaymentMode? PaymentMode = null,
+    long? CompanyId = null,
+    long? ShopId = null);
 
 public record SalesReportSummaryDto(
     DateTime FromDateUtc,

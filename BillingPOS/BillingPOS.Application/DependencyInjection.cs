@@ -9,9 +9,15 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddApplicationServices(this IServiceCollection services)
     {
+        services.AddMemoryCache();
         services.AddValidatorsFromAssembly(typeof(DependencyInjection).Assembly);
         services.AddScoped<IHealthCheckService, HealthCheckService>();
+        services.AddScoped<IApplicationService, ApplicationService>();
         services.AddScoped<ICompanyService, CompanyService>();
+        services.AddScoped<IBranchService, BranchService>();
+        services.AddSingleton<IApiTelemetryTracker, ApiTelemetryTracker>();
+        services.AddSingleton<IBackgroundJobStatusTracker, BackgroundJobStatusTracker>();
+        services.AddScoped<ISAdminMonitoringService, SAdminMonitoringService>();
         services.AddSingleton<IPasswordHasher, PasswordHasher>();
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<IUserService, UserService>();

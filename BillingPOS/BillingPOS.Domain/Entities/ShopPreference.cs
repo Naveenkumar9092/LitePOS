@@ -2,6 +2,8 @@ namespace BillingPOS.Domain.Entities;
 
 public class ShopPreference : BaseEntity
 {
+    public long AppId { get; set; } = 1;
+    public long? CompanyId { get; set; }
     public long ShopId { get; set; } = 1;
     public bool EnableEmailInvoicing { get; set; } = true;
     public bool EnableWhatsAppInvoicing { get; set; } = true;

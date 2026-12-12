@@ -25,6 +25,7 @@ public class BillingPOSDbContext : DbContext, IBillingPOSDbContext
         _currentUserService = currentUserService;
     }
 
+    public DbSet<PosApplication> Applications => Set<PosApplication>();
     public DbSet<Company> Companies => Set<Company>();
     public DbSet<Shop> Shops => Set<Shop>();
     public DbSet<User> Users => Set<User>();
@@ -54,6 +55,7 @@ public class BillingPOSDbContext : DbContext, IBillingPOSDbContext
     public DbSet<PrinterConfiguration> PrinterConfigurations => Set<PrinterConfiguration>();
     public DbSet<NotificationAuditLog> NotificationAuditLogs => Set<NotificationAuditLog>();
     public DbSet<ShopPreference> ShopPreferences => Set<ShopPreference>();
+    public DbSet<PlatformAuditLog> PlatformAuditLogs => Set<PlatformAuditLog>();
 
     public string ProviderName => Database.ProviderName ?? "Unknown";
 

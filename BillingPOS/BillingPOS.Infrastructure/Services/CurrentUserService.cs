@@ -15,6 +15,15 @@ public class CurrentUserService : ICurrentUserService
 
     private ClaimsPrincipal? User => _httpContextAccessor.HttpContext?.User;
 
+    public long? AppId
+    {
+        get
+        {
+            var appIdClaim = User?.FindFirst("appId")?.Value;
+            return long.TryParse(appIdClaim, out var id) ? id : null;
+        }
+    }
+
     public long? UserId
     {
         get

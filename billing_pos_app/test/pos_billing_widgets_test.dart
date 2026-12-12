@@ -21,7 +21,54 @@ void main() {
       expect(find.text("Cash"), findsOneWidget);
       expect(find.text("UPI / QR"), findsOneWidget);
       expect(find.text("Card"), findsOneWidget);
+      expect(find.text("Split"), findsOneWidget);
       expect(find.text("Complete & Print Invoice"), findsOneWidget);
+    });
+
+    testWidgets("PaymentDialog Split mode returns splitPayments entries", (tester) async {
+      PaymentDialogResult? captured;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () async {
+                  captured = await showDialog<PaymentDialogResult>(
+                    context: context,
+                    builder: (_) => const PaymentDialog(totalAmount: 300.0),
+                  );
+                },
+                child: const Text("Open"),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text("Open"));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text("Split"));
+      await tester.pumpAndSettle();
+
+      expect(find.text("Split Paid"), findsOneWidget);
+      expect(find.text("Ready to Settle"), findsOneWidget);
+      expect(find.text("Add Payment Method"), findsOneWidget);
+
+      await tester.ensureVisible(find.text("Complete & Print Invoice"));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text("Complete & Print Invoice"));
+      await tester.pumpAndSettle();
+
+      expect(captured, isNotNull);
+      expect(captured!.paidAmount, closeTo(300.0, 0.01));
+      expect(captured!.splitPayments, isNotNull);
+      expect(captured!.splitPayments!.length, 2);
+      expect(captured!.splitPayments![0].paymentMode, 1);
+      expect(captured!.splitPayments![0].amount, closeTo(150.0, 0.01));
+      expect(captured!.splitPayments![1].paymentMode, 2);
+      expect(captured!.splitPayments![1].amount, closeTo(150.0, 0.01));
     });
 
     testWidgets("ReceiptPreviewDialog renders thermal layout and totals correctly", (tester) async {

@@ -11,32 +11,13 @@ class OfflineDataSeeder {
     } catch (_) {}
   }
 
-  /// Removes all legacy static/dummy mock data from local SQLite
+  /// Removes ONLY explicitly identified legacy demo records ("Pooja") without
+  /// touching real user business transactions, products, categories, or sync outbox.
   static Future<void> cleanLegacyDummyData(Database db) async {
     try {
-      // 1. Wipe all dummy products and categories
-      await db.delete(DatabaseTables.localProduct);
-      await db.delete(DatabaseTables.localCategory);
-
-      // 2. Wipe dummy customers
-      await db.delete(DatabaseTables.localCustomer);
-
-      // 3. Wipe dummy transactions & billing records
-      await db.delete(DatabaseTables.localInvoiceDetail);
-      await db.delete(DatabaseTables.localInvoice);
-      await db.delete(DatabaseTables.localOrderDetail);
-      await db.delete(DatabaseTables.localOrder);
-      await db.delete(DatabaseTables.localPayment);
-      await db.delete(DatabaseTables.localCreditNote);
-      await db.delete(DatabaseTables.localSyncOutbox);
-      await db.delete(DatabaseTables.localSyncLog);
-
-      // 4. Wipe dummy company, shop, and GST configs that used "Pooja"
       await db.delete(DatabaseTables.localCompany, where: "CompanyName LIKE '%Pooja%'");
       await db.delete(DatabaseTables.localShop, where: "ShopName LIKE '%Pooja%'");
       await db.delete(DatabaseTables.localGstConfig, where: "TradeName LIKE '%Pooja%' OR LegalName LIKE '%Pooja%'");
-
-      // 5. Delete pre-seeded dummy admin and cashier (Admin/Cashier must be created dynamically)
       await db.delete(
         DatabaseTables.localUser,
         where: "Username IN ('admin', 'cashier') AND (FullName LIKE '%Shop%' OR FullName LIKE '%Billing%')",
@@ -54,28 +35,10 @@ class OfflineDataSeeder {
     await seedSystemRoot(db);
   }
 
-  /// Only seeds the root Super Administrator account so the system can be initialized
+  /// Super Administrator must strictly authenticate online only.
+  /// No offline root credentials are seeded locally.
   static Future<void> seedSystemRoot(Database db) async {
-    final sadminCount = Sqflite.firstIntValue(
-      await db.rawQuery("SELECT COUNT(*) FROM ${DatabaseTables.localUser} WHERE Username = 'sadmin'"),
-    );
-    if (sadminCount == null || sadminCount == 0) {
-      await db.insert(
-        DatabaseTables.localUser,
-        {
-          "UserId": 1,
-          "CompanyId": 0,
-          "FullName": "Super Administrator",
-          "Username": "sadmin",
-          "Email": "sadmin@litepos.com",
-          "MobileNumber": "9876543210",
-          "RoleId": 1,
-          "RoleName": "SAdmin",
-          "IsActive": 1,
-        },
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-    }
+    // SAdmin works strictly online. Local seeding disabled to prevent offline bypass.
   }
 
   /// Standard entry point: ensures legacy dummy data is purged and root sadmin is available

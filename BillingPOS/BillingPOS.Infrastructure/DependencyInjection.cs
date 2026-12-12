@@ -46,6 +46,8 @@ public static class DependencyInjection
         var isPlaceholder = string.IsNullOrWhiteSpace(rawPostgresConn) ||
             rawPostgresConn.Contains("your-project-ref", StringComparison.OrdinalIgnoreCase) ||
             rawPostgresConn.Contains("YOUR_SUPABASE_PASSWORD", StringComparison.OrdinalIgnoreCase) ||
+            rawPostgresConn.Contains("YOUR_DATABASE_PASSWORD", StringComparison.OrdinalIgnoreCase) ||
+            rawPostgresConn.Contains("supabase", StringComparison.OrdinalIgnoreCase) ||
             rawPostgresConn.Contains("Trusted_Connection", StringComparison.OrdinalIgnoreCase) ||
             rawPostgresConn.Contains("MSSQLLocalDB", StringComparison.OrdinalIgnoreCase);
 

@@ -1,5 +1,6 @@
 using BillingPOS.Application.DTOs;
 using BillingPOS.Application.Interfaces;
+using BillingPOS.Domain.Constants;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -7,7 +8,7 @@ namespace BillingPOS.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/cash-register")]
-[Authorize]
+[Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Cashier}")]
 public class CashRegisterController : ControllerBase
 {
     private readonly IPaymentService _paymentService;
@@ -21,7 +22,6 @@ public class CashRegisterController : ControllerBase
     /// Opens the cash register session with an initial float.
     /// </summary>
     [HttpPost("open")]
-    [Authorize(Roles = "SAdmin,Admin,Cashier")]
     [ProducesResponseType(typeof(ApiResponse<CashRegisterSessionDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> OpenRegister([FromBody] OpenCashRegisterDto dto, CancellationToken cancellationToken)
@@ -39,7 +39,6 @@ public class CashRegisterController : ControllerBase
     /// Closes the cash register session, records actual cash count, and calculates discrepancies.
     /// </summary>
     [HttpPost("close")]
-    [Authorize(Roles = "SAdmin,Admin,Cashier")]
     [ProducesResponseType(typeof(ApiResponse<CashRegisterSessionDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CloseRegister([FromBody] CloseCashRegisterDto dto, CancellationToken cancellationToken)

@@ -369,3 +369,18 @@ class BillingInvoiceModel {
   }
 }
 
+class SplitPaymentEntry {
+  final int paymentMode; // 1 = Cash, 2 = UPI, 3 = Card
+  final double amount;
+  final String? transactionReference;
+
+  const SplitPaymentEntry({
+    required this.paymentMode,
+    required this.amount,
+    this.transactionReference,
+  });
+
+  String get paymentModeName =>
+      paymentMode == 2 ? "UPI" : (paymentMode == 3 ? "Card" : "Cash");
+}
+

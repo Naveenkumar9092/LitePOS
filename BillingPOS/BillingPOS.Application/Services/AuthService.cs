@@ -1,10 +1,12 @@
 using BillingPOS.Application.Constants;
 using BillingPOS.Application.DTOs;
 using BillingPOS.Application.Interfaces;
+using BillingPOS.Domain.Constants;
 using BillingPOS.Domain.Entities;
 using BillingPOS.Domain.Interfaces;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using ValidationException = BillingPOS.Application.Exceptions.ValidationException;
 
 namespace BillingPOS.Application.Services;
@@ -24,6 +26,7 @@ public class AuthService : IAuthService
     private readonly IValidator<LoginRequestDto> _loginValidator;
     private readonly IValidator<ChangePasswordDto> _changePasswordValidator;
     private readonly IValidator<ForgotPasswordDto> _forgotPasswordValidator;
+    private readonly IMemoryCache? _memoryCache;
 
     public AuthService(
         IRepository<User> userRepository,
@@ -38,7 +41,8 @@ public class AuthService : IAuthService
         IJwtTokenService jwtTokenService,
         IValidator<LoginRequestDto> loginValidator,
         IValidator<ChangePasswordDto> changePasswordValidator,
-        IValidator<ForgotPasswordDto> forgotPasswordValidator)
+        IValidator<ForgotPasswordDto> forgotPasswordValidator,
+        IMemoryCache? memoryCache = null)
     {
         _userRepository = userRepository;
         _roleRepository = roleRepository;
@@ -53,6 +57,7 @@ public class AuthService : IAuthService
         _loginValidator = loginValidator;
         _changePasswordValidator = changePasswordValidator;
         _forgotPasswordValidator = forgotPasswordValidator;
+        _memoryCache = memoryCache;
     }
 
     public async Task<ApiResponse<LoginResponseDto>> LoginAsync(
@@ -69,9 +74,11 @@ public class AuthService : IAuthService
 
         var normalizedInput = request.Username.Trim();
 
-        // Find user by Username or Mobile number
+        // Find user by Username or Mobile number (AsNoTracking for instant read without change tracking overhead)
         var user = await _userRepository.Query()
+            .AsNoTracking()
             .Include(u => u.Role)
+            .Include(u => u.Company)
             .Include(u => u.Shop)
             .FirstOrDefaultAsync(u => 
                 u.Username.ToLower() == normalizedInput.ToLower() || 
@@ -94,11 +101,31 @@ public class AuthService : IAuthService
                 ["Your account has been deactivated. Please contact your system administrator."]);
         }
 
-        // Load permissions
-        var permissions = await GetPermissionsForRoleAsync(user.RoleId, cancellationToken);
+        if (!string.Equals(user.Role?.Name, RoleConstants.SAdmin, StringComparison.OrdinalIgnoreCase))
+        {
+            if (user.Company != null && !user.Company.IsActive)
+            {
+                await LogLoginAttemptAsync(user.Id, normalizedInput, false, ipAddress, userAgent, request.DeviceId, "Company is inactive", cancellationToken);
+                return ApiResponse<LoginResponseDto>.Fail(
+                    "Company account is deactivated.",
+                    ["Your company has been deactivated. Please contact platform support."]);
+            }
+
+            if (string.Equals(user.Role?.Name, RoleConstants.Cashier, StringComparison.OrdinalIgnoreCase) &&
+                (!user.ShopId.HasValue || user.Shop == null || !user.Shop.IsActive))
+            {
+                await LogLoginAttemptAsync(user.Id, normalizedInput, false, ipAddress, userAgent, request.DeviceId, "Assigned branch is inactive or unassigned", cancellationToken);
+                return ApiResponse<LoginResponseDto>.Fail(
+                    "Assigned branch is inactive.",
+                    ["Your assigned branch is inactive or unassigned. Please contact your company administrator."]);
+            }
+        }
+
+        // Load permissions (instantly from compile-time AppPermissions or memory cache)
+        var permissions = await GetPermissionsForRoleAsync(user.RoleId, user.Role?.Name, cancellationToken);
 
         // Generate Access and Refresh tokens
-        var (accessToken, expiresAtUtc) = _jwtTokenService.GenerateAccessToken(user, user.Role.Name, permissions);
+        var (accessToken, expiresAtUtc) = _jwtTokenService.GenerateAccessToken(user, user.Role?.Name ?? "User", permissions);
         var refreshToken = _jwtTokenService.GenerateRefreshToken(user.Id, ipAddress);
 
         await _refreshTokenRepository.AddAsync(refreshToken, cancellationToken);
@@ -133,7 +160,7 @@ public class AuthService : IAuthService
             user.Email,
             user.MobileNumber,
             user.RoleId,
-            user.Role.Name,
+            user.Role?.Name ?? "User",
             user.Shop?.ShopName,
             user.IsActive,
             user.CreatedAtUtc,
@@ -165,6 +192,8 @@ public class AuthService : IAuthService
             .Include(rt => rt.User)
             .ThenInclude(u => u.Role)
             .Include(rt => rt.User)
+            .ThenInclude(u => u.Company)
+            .Include(rt => rt.User)
             .ThenInclude(u => u.Shop)
             .FirstOrDefaultAsync(rt => rt.Token == request.RefreshToken, cancellationToken);
 
@@ -179,6 +208,19 @@ public class AuthService : IAuthService
             return ApiResponse<LoginResponseDto>.Fail("User account is inactive.");
         }
 
+        if (!string.Equals(user.Role?.Name, RoleConstants.SAdmin, StringComparison.OrdinalIgnoreCase))
+        {
+            if (user.Company != null && !user.Company.IsActive)
+            {
+                return ApiResponse<LoginResponseDto>.Fail("Company account is inactive.");
+            }
+            if (string.Equals(user.Role?.Name, RoleConstants.Cashier, StringComparison.OrdinalIgnoreCase) &&
+                (!user.ShopId.HasValue || user.Shop == null || !user.Shop.IsActive))
+            {
+                return ApiResponse<LoginResponseDto>.Fail("Assigned branch is inactive or unassigned.");
+            }
+        }
+
         // Revoke current token and generate new one (rotation)
         var newRefreshToken = _jwtTokenService.GenerateRefreshToken(user.Id, ipAddress);
         tokenRecord.RevokedAtUtc = DateTime.UtcNow;
@@ -187,8 +229,8 @@ public class AuthService : IAuthService
 
         await _refreshTokenRepository.AddAsync(newRefreshToken, cancellationToken);
 
-        var permissions = await GetPermissionsForRoleAsync(user.RoleId, cancellationToken);
-        var (accessToken, expiresAtUtc) = _jwtTokenService.GenerateAccessToken(user, user.Role.Name, permissions);
+        var permissions = await GetPermissionsForRoleAsync(user.RoleId, user.Role?.Name, cancellationToken);
+        var (accessToken, expiresAtUtc) = _jwtTokenService.GenerateAccessToken(user, user.Role?.Name ?? "User", permissions);
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
@@ -201,7 +243,7 @@ public class AuthService : IAuthService
             user.Email,
             user.MobileNumber,
             user.RoleId,
-            user.Role.Name,
+            user.Role?.Name ?? "User",
             user.Shop?.ShopName,
             user.IsActive,
             user.CreatedAtUtc,
@@ -223,20 +265,38 @@ public class AuthService : IAuthService
         LogoutRequestDto request, 
         CancellationToken cancellationToken = default)
     {
+        long? userId = null;
         if (!string.IsNullOrWhiteSpace(request.RefreshToken))
         {
             var token = await _refreshTokenRepository.FirstOrDefaultAsync(
                 rt => rt.Token == request.RefreshToken, 
                 cancellationToken);
 
-            if (token != null && token.RevokedAtUtc == null)
+            if (token != null)
             {
-                token.RevokedAtUtc = DateTime.UtcNow;
-                _refreshTokenRepository.Update(token);
-                await _unitOfWork.SaveChangesAsync(cancellationToken);
+                userId = token.UserId;
+                if (token.RevokedAtUtc == null)
+                {
+                    token.RevokedAtUtc = DateTime.UtcNow;
+                    _refreshTokenRepository.Update(token);
+                }
             }
         }
 
+        if (userId.HasValue)
+        {
+            var activeSessions = await _sessionRepository.FindAsync(
+                s => s.UserId == userId.Value && !s.IsRevoked,
+                cancellationToken);
+            foreach (var session in activeSessions)
+            {
+                session.IsRevoked = true;
+                session.LastActivityAtUtc = DateTime.UtcNow;
+                _sessionRepository.Update(session);
+            }
+        }
+
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
         return ApiResponse<bool>.Ok(true, "Logged out successfully");
     }
 
@@ -286,29 +346,33 @@ public class AuthService : IAuthService
             u => u.Username.ToLower() == target || (u.Email != null && u.Email.ToLower() == target), 
             cancellationToken);
 
-        // Always return success message for security prevention of user enumeration
-        return ApiResponse<bool>.Ok(
-            true, 
-            "If an account with that username or email exists, reset instructions have been dispatched.");
+        // Do not fake email/OTP delivery when no SMTP/OTP provider is configured
+        return ApiResponse<bool>.Fail(
+            "Self-service password reset delivery is not configured on this server. Please contact your Company Admin or Super Admin to reset your password.");
     }
 
-    private async Task<List<string>> GetPermissionsForRoleAsync(int roleId, CancellationToken cancellationToken)
+    private async Task<List<string>> GetPermissionsForRoleAsync(int roleId, string? roleName = null, CancellationToken cancellationToken = default)
     {
-        var role = await _roleRepository.GetByIdAsync(roleId, cancellationToken);
-        if (role == null) return [];
-
-        if (role.Name == "SAdmin")
+        if (string.Equals(roleName, "SAdmin", StringComparison.OrdinalIgnoreCase))
         {
-            // SAdmin has all permissions
-            var all = await _permissionRepository.GetAllAsync(cancellationToken);
-            return all.Select(p => p.Code).ToList();
+            // SAdmin has all permissions - instant compile-time constants, 0 DB round trips
+            return AppPermissions.AllPermissions.Select(p => p.Code).ToList();
+        }
+
+        var cacheKey = $"role_perms_{roleId}";
+        if (_memoryCache != null && _memoryCache.TryGetValue(cacheKey, out List<string>? cachedPerms) && cachedPerms != null)
+        {
+            return cachedPerms;
         }
 
         var rolePermissions = await _rolePermissionRepository.Query()
+            .AsNoTracking()
             .Include(rp => rp.Permission)
             .Where(rp => rp.RoleId == roleId)
             .Select(rp => rp.Permission.Code)
             .ToListAsync(cancellationToken);
+
+        _memoryCache?.Set(cacheKey, rolePermissions, TimeSpan.FromMinutes(30));
 
         return rolePermissions;
     }

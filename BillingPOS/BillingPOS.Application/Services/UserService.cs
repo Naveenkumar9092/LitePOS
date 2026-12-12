@@ -25,6 +25,7 @@ public class UserService : IUserService
     private readonly ICurrentUserService _currentUserService;
     private readonly IValidator<CreateUserDto> _createValidator;
     private readonly IValidator<UpdateUserDto> _updateValidator;
+    private readonly ISAdminMonitoringService? _monitoringService;
 
     public UserService(
         IRepository<User> userRepository,
@@ -38,7 +39,8 @@ public class UserService : IUserService
         IPasswordHasher passwordHasher,
         ICurrentUserService currentUserService,
         IValidator<CreateUserDto> createValidator,
-        IValidator<UpdateUserDto> updateValidator)
+        IValidator<UpdateUserDto> updateValidator,
+        ISAdminMonitoringService? monitoringService = null)
     {
         _userRepository = userRepository;
         _roleRepository = roleRepository;
@@ -52,6 +54,7 @@ public class UserService : IUserService
         _currentUserService = currentUserService;
         _createValidator = createValidator;
         _updateValidator = updateValidator;
+        _monitoringService = monitoringService;
     }
 
     public async Task<ApiResponse<UserDto>> CreateUserAsync(
@@ -83,99 +86,129 @@ public class UserService : IUserService
             return ApiResponse<UserDto>.Fail("Specified role is invalid or inactive.");
         }
 
-        // Multi-Tenant Company & Shop Assignment
-        long targetCompanyId;
-        long? targetShopId = request.ShopId;
-
-        if (_currentUserService.Role == RoleConstants.Admin && _currentUserService.CompanyId.HasValue)
+        if (_currentUserService.Role == RoleConstants.Cashier)
         {
-            // Admin can only create Cashiers/Users for their own company
-            targetCompanyId = _currentUserService.CompanyId.Value;
-            if (targetShopId == null)
-            {
-                var shop = await _shopRepository.FirstOrDefaultAsync(s => s.CompanyId == targetCompanyId, cancellationToken);
-                targetShopId = shop?.Id ?? _currentUserService.ShopId;
-            }
+            return ApiResponse<UserDto>.Fail("Cashiers are not authorized to create user accounts.");
         }
-        else if (request.CompanyId.HasValue && request.CompanyId.Value > 0)
+
+        if (_currentUserService.Role == RoleConstants.Admin && role.Name != RoleConstants.Cashier)
         {
-            // Specific company explicitly requested (e.g. by SAdmin)
-            var comp = await _companyRepository.GetByIdAsync(request.CompanyId.Value, cancellationToken);
-            if (comp != null)
+            return ApiResponse<UserDto>.Fail("Company Administrators can only create Cashier accounts.");
+        }
+
+        // Multi-Tenant Company & Shop Assignment (SAdmin is platform-level: no AppId, CompanyId, or ShopId)
+        long? targetAppId = null;
+        long? targetCompanyId = null;
+        long? targetShopId = null;
+
+        if (!string.Equals(role.Name, RoleConstants.SAdmin, StringComparison.OrdinalIgnoreCase))
+        {
+            targetAppId = _currentUserService.AppId ?? 1;
+            targetShopId = request.ShopId;
+
+            if (_currentUserService.Role == RoleConstants.Admin && _currentUserService.CompanyId.HasValue)
             {
-                targetCompanyId = comp.Id;
+                // Admin can only create Cashiers/Users for their own company
+                targetCompanyId = _currentUserService.CompanyId.Value;
                 if (targetShopId == null)
                 {
                     var shop = await _shopRepository.FirstOrDefaultAsync(s => s.CompanyId == targetCompanyId, cancellationToken);
-                    targetShopId = shop?.Id;
+                    targetShopId = shop?.Id ?? _currentUserService.ShopId;
                 }
+            }
+            else if (request.CompanyId.HasValue && request.CompanyId.Value > 0)
+            {
+                // Specific company explicitly requested (e.g. by SAdmin)
+                var comp = await _companyRepository.GetByIdAsync(request.CompanyId.Value, cancellationToken);
+                if (comp != null)
+                {
+                    targetCompanyId = comp.Id;
+                    if (targetShopId == null)
+                    {
+                        var shop = await _shopRepository.FirstOrDefaultAsync(s => s.CompanyId == targetCompanyId, cancellationToken);
+                        targetShopId = shop?.Id;
+                    }
+                }
+                else
+                {
+                    var fallbackCompany = await _companyRepository.FirstOrDefaultAsync(c => c.IsActive, cancellationToken);
+                    if (fallbackCompany == null)
+                    {
+                        return ApiResponse<UserDto>.Fail("Company must be configured before registering users.");
+                    }
+                    targetCompanyId = fallbackCompany.Id;
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(request.CompanyName))
+            {
+                // SAdmin registering a new Admin along with a new store/company
+                var newCompany = new Company
+                {
+                    CompanyName = request.CompanyName.Trim(),
+                    LegalName = request.CompanyName.Trim(),
+                    BusinessType = BusinessType.Cafe,
+                    Email = request.Email?.Trim().ToLowerInvariant() ?? $"{request.Username.Trim().ToLower()}@litepos.com",
+                    MobileNumber = request.MobileNumber?.Trim() ?? "9876543210",
+                    IsActive = true,
+                    CreatedAtUtc = DateTime.UtcNow
+                };
+                await _companyRepository.AddAsync(newCompany, cancellationToken);
+                await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+                var newShop = new Shop
+                {
+                    CompanyId = newCompany.Id,
+                    ShopName = newCompany.CompanyName,
+                    AddressLine1 = "Main Store",
+                    City = "Chennai",
+                    State = "Tamil Nadu",
+                    Pincode = "600001",
+                    Country = "India",
+                    ContactNumber = newCompany.MobileNumber,
+                    Email = newCompany.Email,
+                    TimeZone = "Asia/Kolkata",
+                    CurrencyCode = "INR",
+                    IsActive = true,
+                    CreatedAtUtc = DateTime.UtcNow
+                };
+                await _shopRepository.AddAsync(newShop, cancellationToken);
+                await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+                targetCompanyId = newCompany.Id;
+                targetShopId = newShop.Id;
             }
             else
             {
-                var fallbackCompany = await _companyRepository.FirstOrDefaultAsync(c => c.IsActive, cancellationToken);
-                if (fallbackCompany == null)
+                // Fallback to active company
+                var company = await _companyRepository.FirstOrDefaultAsync(c => c.IsActive, cancellationToken);
+                if (company == null)
                 {
                     return ApiResponse<UserDto>.Fail("Company must be configured before registering users.");
                 }
-                targetCompanyId = fallbackCompany.Id;
+                targetCompanyId = company.Id;
+                if (targetShopId == null)
+                {
+                    var shop = await _shopRepository.FirstOrDefaultAsync(s => s.CompanyId == company.Id, cancellationToken);
+                    targetShopId = shop?.Id;
+                }
             }
-        }
-        else if (!string.IsNullOrWhiteSpace(request.CompanyName))
-        {
-            // SAdmin registering a new Admin along with a new store/company
-            var newCompany = new Company
-            {
-                CompanyName = request.CompanyName.Trim(),
-                LegalName = request.CompanyName.Trim(),
-                BusinessType = BusinessType.Cafe,
-                Email = request.Email?.Trim().ToLowerInvariant() ?? $"{request.Username.Trim().ToLower()}@litepos.com",
-                MobileNumber = request.MobileNumber?.Trim() ?? "9876543210",
-                IsActive = true,
-                CreatedAtUtc = DateTime.UtcNow
-            };
-            await _companyRepository.AddAsync(newCompany, cancellationToken);
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-            var newShop = new Shop
+            // Validate explicit ShopId belongs to targetCompanyId
+            if (targetShopId.HasValue)
             {
-                CompanyId = newCompany.Id,
-                ShopName = newCompany.CompanyName,
-                AddressLine1 = "Main Store",
-                City = "Chennai",
-                State = "Tamil Nadu",
-                Pincode = "600001",
-                Country = "India",
-                ContactNumber = newCompany.MobileNumber,
-                Email = newCompany.Email,
-                TimeZone = "Asia/Kolkata",
-                CurrencyCode = "INR",
-                IsActive = true,
-                CreatedAtUtc = DateTime.UtcNow
-            };
-            await _shopRepository.AddAsync(newShop, cancellationToken);
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
-
-            targetCompanyId = newCompany.Id;
-            targetShopId = newShop.Id;
-        }
-        else
-        {
-            // Fallback to active company
-            var company = await _companyRepository.FirstOrDefaultAsync(c => c.IsActive, cancellationToken);
-            if (company == null)
-            {
-                return ApiResponse<UserDto>.Fail("Company must be configured before registering users.");
-            }
-            targetCompanyId = company.Id;
-            if (targetShopId == null)
-            {
-                var shop = await _shopRepository.FirstOrDefaultAsync(s => s.CompanyId == company.Id, cancellationToken);
-                targetShopId = shop?.Id;
+                var validShop = await _shopRepository.FirstOrDefaultAsync(
+                    s => s.Id == targetShopId.Value && s.CompanyId == targetCompanyId && s.IsActive,
+                    cancellationToken);
+                if (validShop == null)
+                {
+                    return ApiResponse<UserDto>.Fail("Specified branch/shop does not belong to the target company.");
+                }
             }
         }
 
         var user = new User
         {
+            AppId = targetAppId,
             CompanyId = targetCompanyId,
             ShopId = targetShopId,
             FullName = request.FullName.Trim(),
@@ -190,6 +223,19 @@ public class UserService : IUserService
 
         await _userRepository.AddAsync(user, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        if (_monitoringService != null)
+        {
+            await _monitoringService.RecordAuditAsync(
+                "UserCreated",
+                "User",
+                user.Id.ToString(),
+                user.CompanyId,
+                user.ShopId,
+                null,
+                $"Username={user.Username}, Role={role.Name}, ShopId={user.ShopId}",
+                cancellationToken);
+        }
 
         // Fetch back with navigations
         var shopInfo = targetShopId.HasValue ? await _shopRepository.GetByIdAsync(targetShopId.Value, cancellationToken) : null;
@@ -288,7 +334,7 @@ public class UserService : IUserService
             .Include(u => u.Shop)
             .FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
 
-        if (user == null)
+        if (user == null || (_currentUserService.Role != RoleConstants.SAdmin && _currentUserService.CompanyId.HasValue && user.CompanyId != _currentUserService.CompanyId.Value))
         {
             return ApiResponse<UserDto>.Fail("User not found.");
         }
@@ -328,7 +374,7 @@ public class UserService : IUserService
             .Include(u => u.Shop)
             .FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
 
-        if (user == null)
+        if (user == null || (_currentUserService.Role != RoleConstants.SAdmin && _currentUserService.CompanyId.HasValue && user.CompanyId != _currentUserService.CompanyId.Value))
         {
             return ApiResponse<UserDto>.Fail("User not found.");
         }
@@ -339,6 +385,24 @@ public class UserService : IUserService
             return ApiResponse<UserDto>.Fail("Specified role is invalid.");
         }
 
+        if (_currentUserService.Role == RoleConstants.Admin &&
+            (user.Role.Name != RoleConstants.Cashier || role.Name != RoleConstants.Cashier))
+        {
+            return ApiResponse<UserDto>.Fail("Company Administrators can only manage Cashier accounts.");
+        }
+
+        if (request.ShopId.HasValue)
+        {
+            var shop = await _shopRepository.FirstOrDefaultAsync(
+                s => s.Id == request.ShopId.Value && s.CompanyId == user.CompanyId && s.IsActive,
+                cancellationToken);
+            if (shop == null)
+            {
+                return ApiResponse<UserDto>.Fail("Specified branch/shop does not belong to this user's company.");
+            }
+        }
+
+        var prevValues = $"RoleId={user.RoleId}, ShopId={user.ShopId}, FullName={user.FullName}";
         user.FullName = request.FullName.Trim();
         user.Email = request.Email?.Trim().ToLowerInvariant();
         user.MobileNumber = request.MobileNumber?.Trim();
@@ -351,6 +415,19 @@ public class UserService : IUserService
 
         _userRepository.Update(user);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        if (_monitoringService != null)
+        {
+            await _monitoringService.RecordAuditAsync(
+                "UserUpdated",
+                "User",
+                user.Id.ToString(),
+                user.CompanyId,
+                user.ShopId,
+                prevValues,
+                $"RoleId={user.RoleId}, ShopId={user.ShopId}, FullName={user.FullName}",
+                cancellationToken);
+        }
 
         var dto = new UserDto(
             user.Id,
@@ -380,7 +457,7 @@ public class UserService : IUserService
             .Include(u => u.Role)
             .FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
 
-        if (user == null)
+        if (user == null || (_currentUserService.Role != RoleConstants.SAdmin && _currentUserService.CompanyId.HasValue && user.CompanyId != _currentUserService.CompanyId.Value))
         {
             return ApiResponse<bool>.Fail("User not found.");
         }
@@ -398,11 +475,25 @@ public class UserService : IUserService
             }
         }
 
+        var prevActive = user.IsActive;
         user.IsActive = isActive;
         user.UpdatedAtUtc = DateTime.UtcNow;
 
         _userRepository.Update(user);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        if (_monitoringService != null)
+        {
+            await _monitoringService.RecordAuditAsync(
+                isActive ? "UserActivated" : "UserDeactivated",
+                "User",
+                user.Id.ToString(),
+                user.CompanyId,
+                user.ShopId,
+                $"IsActive={prevActive}",
+                $"IsActive={isActive}",
+                cancellationToken);
+        }
 
         return ApiResponse<bool>.Ok(true, $"User status set to {(isActive ? "Active" : "Inactive")}.");
     }
@@ -472,7 +563,21 @@ public class UserService : IUserService
         int limit = 100, 
         CancellationToken cancellationToken = default)
     {
-        var logs = await _auditLogRepository.Query()
+        var query = _auditLogRepository.Query()
+            .Include(l => l.User)
+            .AsQueryable();
+
+        if (!string.Equals(_currentUserService.Role, "SAdmin", StringComparison.OrdinalIgnoreCase))
+        {
+            var companyId = _currentUserService.CompanyId ?? 0;
+            if (companyId <= 0)
+            {
+                return ApiResponse<List<LoginAuditLogDto>>.Fail("Company context is required.");
+            }
+            query = query.Where(l => l.User != null && l.User.CompanyId == companyId);
+        }
+
+        var logs = await query
             .OrderByDescending(l => l.AttemptedAtUtc)
             .Take(limit)
             .Select(l => new LoginAuditLogDto(

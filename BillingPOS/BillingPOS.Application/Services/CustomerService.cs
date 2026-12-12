@@ -40,11 +40,33 @@ public class CustomerService : ICustomerService
         _logger = logger;
     }
 
+    private bool IsSAdmin => string.Equals(_currentUserService.Role, "SAdmin", StringComparison.OrdinalIgnoreCase);
+
+    private long RequireCompanyId()
+    {
+        if (!_currentUserService.IsAuthenticated)
+        {
+            return _currentUserService.CompanyId ?? 1;
+        }
+        var companyId = _currentUserService.CompanyId ?? 0;
+        if (companyId <= 0)
+        {
+            throw new UnauthorizedAccessException("Authenticated company context is required.");
+        }
+        return companyId;
+    }
+
     public async Task<PagedCustomersResultDto> GetCustomersAsync(CustomerFilterDto filter, CancellationToken cancellationToken = default)
     {
         var query = _customerRepository.Query()
             .Include(c => c.Invoices.Where(i => i.InvoiceStatus != InvoiceStatus.Cancelled))
             .AsNoTracking();
+
+        if (!IsSAdmin)
+        {
+            var companyId = RequireCompanyId();
+            query = query.Where(c => c.CompanyId == companyId);
+        }
 
         if (!string.IsNullOrWhiteSpace(filter.Search))
         {
@@ -95,9 +117,17 @@ public class CustomerService : ICustomerService
 
     public async Task<CustomerDto> GetCustomerByIdAsync(long id, CancellationToken cancellationToken = default)
     {
-        var customer = await _customerRepository.Query()
+        var query = _customerRepository.Query()
             .Include(c => c.Invoices.Where(i => i.InvoiceStatus != InvoiceStatus.Cancelled))
-            .FirstOrDefaultAsync(c => c.Id == id, cancellationToken);
+            .Where(c => c.Id == id);
+
+        if (!IsSAdmin)
+        {
+            var companyId = RequireCompanyId();
+            query = query.Where(c => c.CompanyId == companyId);
+        }
+
+        var customer = await query.FirstOrDefaultAsync(cancellationToken);
 
         if (customer == null)
         {
@@ -136,8 +166,16 @@ public class CustomerService : ICustomerService
         }
 
         var s = query.Trim().ToLower();
-        var customers = await _customerRepository.Query()
-            .Where(c => c.IsActive && (c.MobileNumber.StartsWith(s) || c.MobileNumber.Contains(s) || c.CustomerName.ToLower().Contains(s)))
+        var customerQuery = _customerRepository.Query()
+            .Where(c => c.IsActive && (c.MobileNumber.StartsWith(s) || c.MobileNumber.Contains(s) || c.CustomerName.ToLower().Contains(s)));
+
+        if (!IsSAdmin)
+        {
+            var companyId = RequireCompanyId();
+            customerQuery = customerQuery.Where(c => c.CompanyId == companyId);
+        }
+
+        var customers = await customerQuery
             .OrderBy(c => c.CustomerName)
             .Take(10)
             .Select(c => new CustomerLookupDto(
@@ -157,7 +195,10 @@ public class CustomerService : ICustomerService
     {
         await _createCustomerValidator.ValidateAndThrowAsync(dto, cancellationToken);
 
-        var existing = await _customerRepository.FirstOrDefaultAsync(c => c.MobileNumber == dto.MobileNumber, cancellationToken);
+        var companyId = RequireCompanyId();
+        var existing = await _customerRepository.FirstOrDefaultAsync(
+            c => c.CompanyId == companyId && c.MobileNumber == dto.MobileNumber,
+            cancellationToken);
         if (existing != null)
         {
             throw new InvalidOperationException($"Customer with mobile number '{dto.MobileNumber}' already exists.");
@@ -165,6 +206,8 @@ public class CustomerService : ICustomerService
 
         var customer = new Customer
         {
+            CompanyId = companyId,
+            ShopId = _currentUserService.ShopId,
             CustomerGuid = Guid.NewGuid(),
             CustomerName = dto.CustomerName.Trim(),
             MobileNumber = dto.MobileNumber.Trim(),
@@ -205,9 +248,17 @@ public class CustomerService : ICustomerService
     {
         await _updateCustomerValidator.ValidateAndThrowAsync(dto, cancellationToken);
 
-        var customer = await _customerRepository.Query()
+        var updateQuery = _customerRepository.Query()
             .Include(c => c.Invoices.Where(i => i.InvoiceStatus != InvoiceStatus.Cancelled))
-            .FirstOrDefaultAsync(c => c.Id == id, cancellationToken);
+            .Where(c => c.Id == id);
+
+        if (!IsSAdmin)
+        {
+            var companyId = RequireCompanyId();
+            updateQuery = updateQuery.Where(c => c.CompanyId == companyId);
+        }
+
+        var customer = await updateQuery.FirstOrDefaultAsync(cancellationToken);
 
         if (customer == null)
         {
@@ -216,7 +267,9 @@ public class CustomerService : ICustomerService
 
         if (customer.MobileNumber != dto.MobileNumber)
         {
-            var duplicate = await _customerRepository.FirstOrDefaultAsync(c => c.MobileNumber == dto.MobileNumber && c.Id != id, cancellationToken);
+            var duplicate = await _customerRepository.FirstOrDefaultAsync(
+                c => c.CompanyId == customer.CompanyId && c.MobileNumber == dto.MobileNumber && c.Id != id,
+                cancellationToken);
             if (duplicate != null)
             {
                 throw new InvalidOperationException($"Mobile number '{dto.MobileNumber}' is already registered to another customer.");
@@ -263,14 +316,27 @@ public class CustomerService : ICustomerService
     public async Task<CustomerPurchaseHistoryDto> GetCustomerPurchaseHistoryAsync(long id, CancellationToken cancellationToken = default)
     {
         var customer = await _customerRepository.GetByIdAsync(id, cancellationToken);
-        if (customer == null)
+        if (customer == null || (!IsSAdmin && customer.CompanyId != RequireCompanyId()))
         {
             throw new KeyNotFoundException($"Customer with ID {id} was not found.");
         }
 
-        var invoices = await _invoiceRepository.Query()
+        var invoiceQuery = _invoiceRepository.Query()
             .Include(i => i.Items)
-            .Where(i => i.CustomerId == id && i.InvoiceStatus != InvoiceStatus.Cancelled)
+            .Where(i => i.CustomerId == id && i.InvoiceStatus != InvoiceStatus.Cancelled);
+
+        if (!IsSAdmin)
+        {
+            var companyId = RequireCompanyId();
+            invoiceQuery = invoiceQuery.Where(i => i.CompanyId == companyId);
+            if (string.Equals(_currentUserService.Role, "Cashier", StringComparison.OrdinalIgnoreCase) && _currentUserService.ShopId.HasValue)
+            {
+                var shopId = _currentUserService.ShopId.Value;
+                invoiceQuery = invoiceQuery.Where(i => i.ShopId == shopId);
+            }
+        }
+
+        var invoices = await invoiceQuery
             .OrderByDescending(i => i.InvoiceDateUtc)
             .ToListAsync(cancellationToken);
 

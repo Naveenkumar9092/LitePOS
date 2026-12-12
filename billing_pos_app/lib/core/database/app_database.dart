@@ -81,7 +81,6 @@ class AppDatabase {
     try {
       await db.execute("ALTER TABLE ${DatabaseTables.localUser} ADD COLUMN CompanyId INTEGER NOT NULL DEFAULT 1");
     } catch (_) {}
-    await OfflineDataSeeder.seedDatabase(db);
     return db;
   }
 

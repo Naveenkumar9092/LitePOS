@@ -4,6 +4,7 @@ using BillingPOS.Domain.Entities;
 using BillingPOS.Domain.Interfaces;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 
 namespace BillingPOS.Application.Services;
@@ -14,10 +15,42 @@ public class CategoryService : ICategoryService
     private readonly IRepository<Product> _productRepository;
     private readonly IUnitOfWork _unitOfWork;
     private readonly IDateTimeService _dateTimeService;
+    private readonly ICurrentUserService? _currentUserService;
     private readonly IValidator<CreateCategoryDto> _createValidator;
     private readonly IValidator<UpdateCategoryDto> _updateValidator;
     private readonly IValidator<UpdateCategorySortOrderDto> _sortOrderValidator;
     private readonly ILogger<CategoryService> _logger;
+    private readonly IMemoryCache? _cache;
+
+    private static string GetCacheKey(long? companyId, bool? isActive)
+    {
+        var tenantPart = companyId?.ToString() ?? "all";
+        var statusPart = isActive switch
+        {
+            true => "active",
+            false => "inactive",
+            null => "all"
+        };
+        return $"categories_{tenantPart}_{statusPart}";
+    }
+
+    private void InvalidateCache(long? companyId)
+    {
+        _cache?.Remove(GetCacheKey(companyId, null));
+        _cache?.Remove(GetCacheKey(companyId, true));
+        _cache?.Remove(GetCacheKey(companyId, false));
+        _cache?.Remove(GetCacheKey(null, null));
+        _cache?.Remove(GetCacheKey(null, true));
+        _cache?.Remove(GetCacheKey(null, false));
+    }
+
+    private bool IsSAdmin => string.Equals(_currentUserService?.Role, "SAdmin", StringComparison.OrdinalIgnoreCase);
+
+    private long? ResolveTenantCompanyId()
+    {
+        if (IsSAdmin) return null;
+        return _currentUserService?.CompanyId;
+    }
 
     public CategoryService(
         IRepository<Category> categoryRepository,
@@ -27,7 +60,9 @@ public class CategoryService : ICategoryService
         IValidator<CreateCategoryDto> createValidator,
         IValidator<UpdateCategoryDto> updateValidator,
         IValidator<UpdateCategorySortOrderDto> sortOrderValidator,
-        ILogger<CategoryService> logger)
+        ILogger<CategoryService> logger,
+        IMemoryCache? cache = null,
+        ICurrentUserService? currentUserService = null)
     {
         _categoryRepository = categoryRepository;
         _productRepository = productRepository;
@@ -37,13 +72,32 @@ public class CategoryService : ICategoryService
         _updateValidator = updateValidator;
         _sortOrderValidator = sortOrderValidator;
         _logger = logger;
+        _cache = cache;
+        _currentUserService = currentUserService;
     }
 
     public async Task<ApiResponse<List<CategoryDto>>> GetCategoriesAsync(bool? isActive = null, CancellationToken cancellationToken = default)
     {
         try
         {
+            var tenantCompanyId = ResolveTenantCompanyId();
+            if (!IsSAdmin && (_currentUserService?.IsAuthenticated == true) && (!tenantCompanyId.HasValue || tenantCompanyId.Value <= 0))
+            {
+                return ApiResponse<List<CategoryDto>>.FailureResult("Company context is required.");
+            }
+
+            var cacheKey = GetCacheKey(tenantCompanyId, isActive);
+
+            if (_cache != null && _cache.TryGetValue(cacheKey, out List<CategoryDto>? cachedList) && cachedList != null)
+            {
+                return ApiResponse<List<CategoryDto>>.SuccessResult(cachedList);
+            }
+
             var query = _categoryRepository.Query();
+            if (tenantCompanyId.HasValue && tenantCompanyId.Value > 0)
+            {
+                query = query.Where(c => c.CompanyId == tenantCompanyId.Value);
+            }
             if (isActive.HasValue)
             {
                 query = query.Where(c => c.IsActive == isActive.Value);
@@ -54,7 +108,12 @@ public class CategoryService : ICategoryService
                 .ThenBy(c => c.CategoryName)
                 .ToListAsync(cancellationToken);
 
-            var productCounts = await _productRepository.Query()
+            var productQuery = _productRepository.Query();
+            if (tenantCompanyId.HasValue && tenantCompanyId.Value > 0)
+            {
+                productQuery = productQuery.Where(p => p.CompanyId == tenantCompanyId.Value);
+            }
+            var productCounts = await productQuery
                 .GroupBy(p => p.CategoryId)
                 .Select(g => new { CategoryId = g.Key, Count = g.Count() })
                 .ToDictionaryAsync(x => x.CategoryId, x => x.Count, cancellationToken);
@@ -72,6 +131,15 @@ public class CategoryService : ICategoryService
                 c.UpdatedAtUtc
             )).ToList();
 
+            if (_cache != null)
+            {
+                _cache.Set(cacheKey, dtos, new MemoryCacheEntryOptions
+                {
+                    SlidingExpiration = TimeSpan.FromMinutes(15),
+                    AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(1)
+                });
+            }
+
             return ApiResponse<List<CategoryDto>>.SuccessResult(dtos);
         }
         catch (Exception ex)
@@ -85,8 +153,9 @@ public class CategoryService : ICategoryService
     {
         try
         {
+            var tenantCompanyId = ResolveTenantCompanyId();
             var category = await _categoryRepository.GetByIdAsync(id, cancellationToken);
-            if (category == null)
+            if (category == null || (tenantCompanyId.HasValue && tenantCompanyId.Value > 0 && category.CompanyId != tenantCompanyId.Value))
             {
                 return ApiResponse<CategoryDto>.FailureResult("Category not found.");
             }
@@ -127,9 +196,16 @@ public class CategoryService : ICategoryService
                 return ApiResponse<CategoryDto>.FailureResult("Validation failed.", errors);
             }
 
+            var companyId = _currentUserService?.CompanyId ?? 0;
+            if (companyId <= 0 && _currentUserService?.IsAuthenticated == true)
+            {
+                return ApiResponse<CategoryDto>.FailureResult("Company context is required to create a category.");
+            }
+            if (companyId <= 0) companyId = 1;
+
             var normalizedName = dto.CategoryName.Trim();
             var duplicateExists = await _categoryRepository.Query()
-                .AnyAsync(c => c.CategoryName.ToLower() == normalizedName.ToLower(), cancellationToken);
+                .AnyAsync(c => c.CompanyId == companyId && c.CategoryName.ToLower() == normalizedName.ToLower(), cancellationToken);
 
             if (duplicateExists)
             {
@@ -139,12 +215,15 @@ public class CategoryService : ICategoryService
             int displayOrder = dto.DisplayOrder;
             if (displayOrder <= 0)
             {
-                var maxOrder = await _categoryRepository.Query().MaxAsync(c => (int?)c.DisplayOrder, cancellationToken) ?? 0;
+                var maxOrder = await _categoryRepository.Query()
+                    .Where(c => c.CompanyId == companyId)
+                    .MaxAsync(c => (int?)c.DisplayOrder, cancellationToken) ?? 0;
                 displayOrder = maxOrder + 1;
             }
 
             var category = new Category
             {
+                CompanyId = companyId,
                 CategoryGuid = Guid.NewGuid(),
                 CategoryName = normalizedName,
                 Description = dto.Description?.Trim(),
@@ -156,6 +235,7 @@ public class CategoryService : ICategoryService
 
             await _categoryRepository.AddAsync(category, cancellationToken);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
+            InvalidateCache(companyId);
 
             _logger.LogInformation("Category '{CategoryName}' (ID: {CategoryId}) created successfully.", category.CategoryName, category.Id);
 
@@ -192,15 +272,16 @@ public class CategoryService : ICategoryService
                 return ApiResponse<CategoryDto>.FailureResult("Validation failed.", errors);
             }
 
+            var tenantCompanyId = ResolveTenantCompanyId();
             var category = await _categoryRepository.GetByIdAsync(id, cancellationToken);
-            if (category == null)
+            if (category == null || (tenantCompanyId.HasValue && tenantCompanyId.Value > 0 && category.CompanyId != tenantCompanyId.Value))
             {
                 return ApiResponse<CategoryDto>.FailureResult("Category not found.");
             }
 
             var normalizedName = dto.CategoryName.Trim();
             var duplicateExists = await _categoryRepository.Query()
-                .AnyAsync(c => c.Id != id && c.CategoryName.ToLower() == normalizedName.ToLower(), cancellationToken);
+                .AnyAsync(c => c.Id != id && c.CompanyId == category.CompanyId && c.CategoryName.ToLower() == normalizedName.ToLower(), cancellationToken);
 
             if (duplicateExists)
             {
@@ -216,6 +297,7 @@ public class CategoryService : ICategoryService
 
             _categoryRepository.Update(category);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
+            InvalidateCache(category.CompanyId);
 
             var productCount = await _productRepository.Query()
                 .CountAsync(p => p.CategoryId == id, cancellationToken);
@@ -247,8 +329,9 @@ public class CategoryService : ICategoryService
     {
         try
         {
+            var tenantCompanyId = ResolveTenantCompanyId();
             var category = await _categoryRepository.GetByIdAsync(id, cancellationToken);
-            if (category == null)
+            if (category == null || (tenantCompanyId.HasValue && tenantCompanyId.Value > 0 && category.CompanyId != tenantCompanyId.Value))
             {
                 return ApiResponse<bool>.FailureResult("Category not found.");
             }
@@ -258,6 +341,7 @@ public class CategoryService : ICategoryService
 
             _categoryRepository.Update(category);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
+            InvalidateCache(category.CompanyId);
 
             _logger.LogInformation("Category ID {CategoryId} status set to {Status}.", id, isActive ? "Active" : "Inactive");
             return ApiResponse<bool>.SuccessResult(true, $"Category {(isActive ? "activated" : "deactivated")} successfully.");
@@ -280,10 +364,15 @@ public class CategoryService : ICategoryService
                 return ApiResponse<bool>.FailureResult("Validation failed.", errors);
             }
 
+            var tenantCompanyId = ResolveTenantCompanyId();
             var categoryIds = dto.Items.Select(i => i.CategoryId).Distinct().ToList();
-            var categories = await _categoryRepository.Query()
-                .Where(c => categoryIds.Contains(c.Id))
-                .ToListAsync(cancellationToken);
+            var query = _categoryRepository.Query()
+                .Where(c => categoryIds.Contains(c.Id));
+            if (tenantCompanyId.HasValue && tenantCompanyId.Value > 0)
+            {
+                query = query.Where(c => c.CompanyId == tenantCompanyId.Value);
+            }
+            var categories = await query.ToListAsync(cancellationToken);
 
             var orderMap = dto.Items.ToDictionary(i => i.CategoryId, i => i.DisplayOrder);
 
@@ -298,6 +387,7 @@ public class CategoryService : ICategoryService
             }
 
             await _unitOfWork.SaveChangesAsync(cancellationToken);
+            InvalidateCache(tenantCompanyId);
 
             _logger.LogInformation("Updated display order for {Count} categories.", categories.Count);
             return ApiResponse<bool>.SuccessResult(true, "Category order updated successfully.");
@@ -313,14 +403,15 @@ public class CategoryService : ICategoryService
     {
         try
         {
+            var tenantCompanyId = ResolveTenantCompanyId();
             var category = await _categoryRepository.GetByIdAsync(id, cancellationToken);
-            if (category == null)
+            if (category == null || (tenantCompanyId.HasValue && tenantCompanyId.Value > 0 && category.CompanyId != tenantCompanyId.Value))
             {
                 return ApiResponse<bool>.FailureResult("Category not found.");
             }
 
             var hasProducts = await _productRepository.Query()
-                .AnyAsync(p => p.CategoryId == id, cancellationToken);
+                .AnyAsync(p => p.CategoryId == id && p.CompanyId == category.CompanyId, cancellationToken);
 
             if (hasProducts)
             {
@@ -329,6 +420,7 @@ public class CategoryService : ICategoryService
 
             _categoryRepository.Remove(category);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
+            InvalidateCache(category.CompanyId);
 
             _logger.LogInformation("Category ID {CategoryId} deleted successfully.", id);
             return ApiResponse<bool>.SuccessResult(true, "Category deleted successfully.");

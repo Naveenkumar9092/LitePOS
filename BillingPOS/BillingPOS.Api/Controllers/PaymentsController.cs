@@ -1,5 +1,6 @@
 using BillingPOS.Application.DTOs;
 using BillingPOS.Application.Interfaces;
+using BillingPOS.Domain.Constants;
 using BillingPOS.Domain.Enums;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -8,7 +9,7 @@ namespace BillingPOS.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/payments")]
-[Authorize]
+[Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Cashier}")]
 public class PaymentsController : ControllerBase
 {
     private readonly IPaymentService _paymentService;
@@ -22,7 +23,6 @@ public class PaymentsController : ControllerBase
     /// Processes a single payment (Cash, UPI, Card) for an invoice.
     /// </summary>
     [HttpPost]
-    [Authorize(Roles = "SAdmin,Admin,Cashier")]
     [ProducesResponseType(typeof(ApiResponse<PaymentTransactionDto>), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> ProcessPayment([FromBody] ProcessPaymentDto dto, CancellationToken cancellationToken)
@@ -40,7 +40,6 @@ public class PaymentsController : ControllerBase
     /// Processes a split payment across multiple payment modes for an invoice.
     /// </summary>
     [HttpPost("split")]
-    [Authorize(Roles = "SAdmin,Admin,Cashier")]
     [ProducesResponseType(typeof(ApiResponse<List<PaymentTransactionDto>>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> ProcessSplitPayment([FromBody] ProcessSplitPaymentDto dto, CancellationToken cancellationToken)
@@ -58,7 +57,7 @@ public class PaymentsController : ControllerBase
     /// Issues a refund for an invoice or specific payment.
     /// </summary>
     [HttpPost("refund")]
-    [Authorize(Roles = "SAdmin,Admin,Cashier")]
+    [Authorize(Roles = RoleConstants.Admin)]
     [ProducesResponseType(typeof(ApiResponse<PaymentTransactionDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> ProcessRefund([FromBody] ProcessRefundDto dto, CancellationToken cancellationToken)
@@ -76,7 +75,6 @@ public class PaymentsController : ControllerBase
     /// Retrieves payment history with filters.
     /// </summary>
     [HttpGet]
-    [Authorize(Roles = "SAdmin,Admin,Cashier")]
     [ProducesResponseType(typeof(ApiResponse<PagedPaymentsResultDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetPayments(
         [FromQuery] long? invoiceId,
@@ -109,7 +107,6 @@ public class PaymentsController : ControllerBase
     /// Retrieves details of a specific payment by ID.
     /// </summary>
     [HttpGet("{id:long}")]
-    [Authorize(Roles = "SAdmin,Admin,Cashier")]
     [ProducesResponseType(typeof(ApiResponse<PaymentTransactionDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetPaymentById(long id, CancellationToken cancellationToken)
@@ -127,7 +124,6 @@ public class PaymentsController : ControllerBase
     /// Retrieves end-of-day / shift payment reconciliation.
     /// </summary>
     [HttpGet("reconciliation")]
-    [Authorize(Roles = "SAdmin,Admin,Cashier")]
     [ProducesResponseType(typeof(ApiResponse<PaymentReconciliationDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetReconciliation([FromQuery] DateTime? date, CancellationToken cancellationToken)
     {

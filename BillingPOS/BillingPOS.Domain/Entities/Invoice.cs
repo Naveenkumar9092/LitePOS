@@ -6,6 +6,7 @@ public class Invoice : AuditableEntity<long>
 {
     public Guid InvoiceGuid { get; set; } = Guid.NewGuid();
     public string InvoiceNumber { get; set; } = string.Empty;
+    public long AppId { get; set; } = 1;
     public long CompanyId { get; set; }
     public long ShopId { get; set; }
     public long? OrderId { get; set; }

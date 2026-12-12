@@ -94,9 +94,9 @@ class CompanyRepository {
   Future<CompanyProfileModel> getProfile({int? companyId}) async {
     // 1. FAST LOCAL-FIRST: Check local SQLite profile
     final local = await getLocalProfile(companyId: companyId);
-    unawaited(_syncRemoteProfile());
 
     if (local != null) {
+      unawaited(_syncRemoteProfile());
       return local;
     }
 
@@ -113,33 +113,7 @@ class CompanyRepository {
       }
     } catch (_) {}
 
-    // 3. Fallback default profile so UI never crashes
-    final defaultCompany = CompanyProfileModel(
-      companyId: companyId ?? 1,
-      companyName: "PulsePOS Store",
-      legalName: "PulsePOS Store",
-      businessCategory: BusinessCategory.cafe,
-      email: "contact@store.com",
-      mobileNumber: "9876543210",
-      isActive: true,
-      shop: ShopModel(
-        shopId: companyId ?? 1,
-        companyId: companyId ?? 1,
-        shopName: "PulsePOS Store",
-        addressLine1: "Counter 01",
-        city: "City",
-        state: "Tamil Nadu",
-        pincode: "600001",
-        country: "India",
-        contactNumber: "9876543210",
-        email: "contact@store.com",
-        timeZone: "Asia/Kolkata",
-        currencyCode: "INR",
-        isActive: true,
-      ),
-    );
-    await _cacheProfileLocally(defaultCompany);
-    return defaultCompany;
+    throw Exception("Company profile not found. Please complete company setup or sync.");
   }
 
   Future<void> _syncRemoteProfile() async {
@@ -291,6 +265,39 @@ class CompanyRepository {
     );
 
     await _cacheProfileLocally(companyModel);
+
+    // Sync new company creation to backend API (SAdmin multi-company setup)
+    try {
+      final response = await _dioClient.post<CompanyProfileModel>(
+        ApiEndpoints.companySetup,
+        data: {
+          "companyName": companyModel.companyName,
+          "legalName": companyModel.legalName,
+          "businessType": companyModel.businessCategory.id,
+          "email": companyModel.email,
+          "mobileNumber": companyModel.mobileNumber,
+          "shopName": companyModel.shop?.shopName ?? companyModel.companyName,
+          "addressLine1": companyModel.shop?.addressLine1 ?? "Main Store",
+          "city": companyModel.shop?.city ?? "City",
+          "state": companyModel.shop?.state ?? "Tamil Nadu",
+          "pincode": companyModel.shop?.pincode ?? "600001",
+          "country": companyModel.shop?.country ?? "India",
+          "contactNumber": companyModel.shop?.contactNumber ?? companyModel.mobileNumber,
+          "shopEmail": companyModel.shop?.email ?? companyModel.email,
+          "timeZone": companyModel.shop?.timeZone ?? "Asia/Kolkata",
+          "currencyCode": companyModel.shop?.currencyCode ?? "INR",
+        },
+        fromJson: (data) => CompanyProfileModel.fromJson(data as Map<String, dynamic>),
+      ).timeout(const Duration(seconds: 8));
+
+      if (response.success && response.data != null) {
+        await _cacheProfileLocally(response.data!);
+        return response.data!;
+      }
+    } catch (_) {
+      // Retain local record if offline
+    }
+
     return companyModel;
   }
 

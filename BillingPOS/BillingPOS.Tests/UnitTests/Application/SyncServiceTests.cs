@@ -77,7 +77,7 @@ public class SyncServiceTests : IDisposable
             LegalName = "Cafe Bliss Private Limited",
             BusinessType = BusinessType.Cafe,
             GSTIN = "33AAAAA0000A1Z5",
-            Shop = new Shop { Id = 1, CompanyId = 1, ShopName = "Main Branch", IsActive = true }
+            Shops = new List<Shop> { new Shop { Id = 1, CompanyId = 1, ShopName = "Main Branch", IsActive = true } }
         };
 
         var catBeverages = new Category { Id = 1, CategoryName = "Beverages", IsActive = true, DisplayOrder = 1 };

@@ -4,6 +4,8 @@ using BillingPOS.Application.Interfaces;
 using BillingPOS.Domain.Entities;
 using BillingPOS.Domain.Interfaces;
 using FluentValidation;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using ValidationException = BillingPOS.Application.Exceptions.ValidationException;
 
 namespace BillingPOS.Application.Services;
@@ -17,6 +19,19 @@ public class CompanyService : ICompanyService
     private readonly IValidator<CompanySetupRequestDto> _setupValidator;
     private readonly IValidator<UpdateCompanyProfileDto> _profileValidator;
     private readonly IValidator<UpdateShopConfigurationDto> _shopConfigValidator;
+    private readonly IMemoryCache? _cache;
+
+    private string GetProfileCacheKey(long companyId) => $"company_profile_{companyId}";
+    private string GetShopConfigCacheKey(long companyId, long? shopId) => $"shop_configuration_{companyId}_{shopId ?? 0}";
+
+    private void InvalidateCompanyCache(long? companyId = null, long? shopId = null)
+    {
+        var cid = companyId ?? _currentUserService.CompanyId ?? 1;
+        var sid = shopId ?? _currentUserService.ShopId;
+        _cache?.Remove(GetProfileCacheKey(cid));
+        _cache?.Remove(GetShopConfigCacheKey(cid, sid));
+        _cache?.Remove(GetShopConfigCacheKey(cid, null));
+    }
 
     public CompanyService(
         IRepository<Company> companyRepository,
@@ -25,7 +40,8 @@ public class CompanyService : ICompanyService
         ICurrentUserService currentUserService,
         IValidator<CompanySetupRequestDto> setupValidator,
         IValidator<UpdateCompanyProfileDto> profileValidator,
-        IValidator<UpdateShopConfigurationDto> shopConfigValidator)
+        IValidator<UpdateShopConfigurationDto> shopConfigValidator,
+        IMemoryCache? cache = null)
     {
         _companyRepository = companyRepository;
         _shopRepository = shopRepository;
@@ -34,6 +50,7 @@ public class CompanyService : ICompanyService
         _setupValidator = setupValidator;
         _profileValidator = profileValidator;
         _shopConfigValidator = shopConfigValidator;
+        _cache = cache;
     }
 
     public async Task<CompanyProfileDto> SetupCompanyAsync(CompanySetupRequestDto request, CancellationToken cancellationToken = default)
@@ -44,11 +61,13 @@ public class CompanyService : ICompanyService
             throw new ValidationException(validationResult.Errors.Select(e => e.ErrorMessage));
         }
 
-        // Enforce constraint: Only one company and one shop supported
-        var existingCompany = await _companyRepository.FirstOrDefaultAsync(c => c.IsActive, cancellationToken);
-        if (existingCompany != null)
+        var normalizedName = request.CompanyName.Trim();
+        var duplicateCompany = await _companyRepository.FirstOrDefaultAsync(
+            c => c.CompanyName.ToLower() == normalizedName.ToLower(),
+            cancellationToken);
+        if (duplicateCompany != null)
         {
-            throw new AppException("Company and Shop have already been initialized. Only one company and one shop is supported.");
+            throw new AppException($"A company named '{normalizedName}' already exists.");
         }
 
         var company = new Company
@@ -66,7 +85,9 @@ public class CompanyService : ICompanyService
 
         var shop = new Shop
         {
+            AppId = _currentUserService.AppId ?? 1,
             ShopName = request.ShopName.Trim(),
+            IsDefault = true,
             AddressLine1 = request.AddressLine1.Trim(),
             AddressLine2 = request.AddressLine2?.Trim(),
             City = request.City.Trim(),
@@ -83,12 +104,40 @@ public class CompanyService : ICompanyService
             Company = company
         };
 
-        company.Shop = shop;
+        company.AppId = _currentUserService.AppId ?? 1;
+        company.Shops.Add(shop);
 
         await _companyRepository.AddAsync(company, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+        InvalidateCompanyCache(company.Id, shop.Id);
 
         return MapToProfileDto(company, shop);
+    }
+
+    public async Task<List<CompanyProfileDto>> GetAllCompaniesAsync(CancellationToken cancellationToken = default)
+    {
+        var companies = await _companyRepository.Query()
+            .Include(c => c.Shops)
+            .OrderByDescending(c => c.CreatedAtUtc)
+            .ToListAsync(cancellationToken);
+
+        return companies.Select(c =>
+        {
+            var defaultShop = c.Shops.FirstOrDefault(s => s.IsDefault) ?? c.Shops.FirstOrDefault();
+            return MapToProfileDto(c, defaultShop);
+        }).ToList();
+    }
+
+    public async Task<bool> UpdateCompanyStatusAsync(long companyId, bool isActive, CancellationToken cancellationToken = default)
+    {
+        var company = await _companyRepository.GetByIdAsync(companyId, cancellationToken)
+            ?? throw new NotFoundException($"Company with ID {companyId} was not found.");
+
+        company.IsActive = isActive;
+        _companyRepository.Update(company);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        InvalidateCompanyCache(company.Id, null);
+        return true;
     }
 
     public async Task<CompanyProfileDto> GetCompanyProfileAsync(CancellationToken cancellationToken = default)
@@ -96,7 +145,13 @@ public class CompanyService : ICompanyService
         Company? company = null;
         if (_currentUserService.CompanyId.HasValue && _currentUserService.CompanyId.Value > 0)
         {
-            company = await _companyRepository.GetByIdAsync(_currentUserService.CompanyId.Value, cancellationToken);
+            var cid = _currentUserService.CompanyId.Value;
+            var cacheKey = GetProfileCacheKey(cid);
+            if (_cache != null && _cache.TryGetValue(cacheKey, out CompanyProfileDto? cachedProfile) && cachedProfile != null)
+            {
+                return cachedProfile;
+            }
+            company = await _companyRepository.GetByIdAsync(cid, cancellationToken);
         }
 
         company ??= await _companyRepository.FirstOrDefaultAsync(c => c.IsActive, cancellationToken);
@@ -105,9 +160,23 @@ public class CompanyService : ICompanyService
             throw new NotFoundException("Company profile not found. Please complete company setup first.");
         }
 
-        var shop = await _shopRepository.FirstOrDefaultAsync(s => s.CompanyId == company.Id && s.IsActive, cancellationToken);
+        var shop = _currentUserService.ShopId.HasValue
+            ? await _shopRepository.FirstOrDefaultAsync(s => s.Id == _currentUserService.ShopId.Value && s.CompanyId == company.Id && s.IsActive, cancellationToken)
+            : null;
+        shop ??= await _shopRepository.FirstOrDefaultAsync(s => s.CompanyId == company.Id && s.IsActive, cancellationToken);
 
-        return MapToProfileDto(company, shop);
+        var result = MapToProfileDto(company, shop);
+
+        if (_cache != null)
+        {
+            _cache.Set(GetProfileCacheKey(company.Id), result, new MemoryCacheEntryOptions
+            {
+                SlidingExpiration = TimeSpan.FromMinutes(30),
+                AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(2)
+            });
+        }
+
+        return result;
     }
 
     public async Task<CompanyProfileDto> UpdateCompanyProfileAsync(UpdateCompanyProfileDto request, CancellationToken cancellationToken = default)
@@ -146,12 +215,27 @@ public class CompanyService : ICompanyService
         _companyRepository.Update(company);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        var shop = await _shopRepository.FirstOrDefaultAsync(s => s.CompanyId == company.Id && s.IsActive, cancellationToken);
+        var shop = _currentUserService.ShopId.HasValue
+            ? await _shopRepository.FirstOrDefaultAsync(s => s.Id == _currentUserService.ShopId.Value && s.CompanyId == company.Id && s.IsActive, cancellationToken)
+            : null;
+        shop ??= await _shopRepository.FirstOrDefaultAsync(s => s.CompanyId == company.Id && s.IsActive, cancellationToken);
+
+        InvalidateCompanyCache(company.Id, shop?.Id);
         return MapToProfileDto(company, shop);
     }
 
     public async Task<ShopConfigurationDto> GetShopConfigurationAsync(CancellationToken cancellationToken = default)
     {
+        if (_currentUserService.CompanyId.HasValue && _currentUserService.CompanyId.Value > 0)
+        {
+            var cid = _currentUserService.CompanyId.Value;
+            var cacheKey = GetShopConfigCacheKey(cid, _currentUserService.ShopId);
+            if (_cache != null && _cache.TryGetValue(cacheKey, out ShopConfigurationDto? cachedConfig) && cachedConfig != null)
+            {
+                return cachedConfig;
+            }
+        }
+
         Company? company = null;
         if (_currentUserService.CompanyId.HasValue && _currentUserService.CompanyId.Value > 0)
         {
@@ -164,13 +248,26 @@ public class CompanyService : ICompanyService
             throw new NotFoundException("Company profile not found.");
         }
 
-        var shop = await _shopRepository.FirstOrDefaultAsync(s => s.CompanyId == company.Id && s.IsActive, cancellationToken);
+        var shop = _currentUserService.ShopId.HasValue
+            ? await _shopRepository.FirstOrDefaultAsync(s => s.Id == _currentUserService.ShopId.Value && s.CompanyId == company.Id && s.IsActive, cancellationToken)
+            : null;
+        shop ??= await _shopRepository.FirstOrDefaultAsync(s => s.CompanyId == company.Id && s.IsActive, cancellationToken);
         if (shop == null)
         {
             throw new NotFoundException("Shop details not found.");
         }
 
-        return MapToShopConfigurationDto(company, shop);
+        var result = MapToShopConfigurationDto(company, shop);
+        if (_cache != null)
+        {
+            _cache.Set(GetShopConfigCacheKey(company.Id, _currentUserService.ShopId), result, new MemoryCacheEntryOptions
+            {
+                SlidingExpiration = TimeSpan.FromMinutes(30),
+                AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(2)
+            });
+        }
+
+        return result;
     }
 
     public async Task<ShopConfigurationDto> UpdateShopConfigurationAsync(UpdateShopConfigurationDto request, CancellationToken cancellationToken = default)
@@ -193,7 +290,10 @@ public class CompanyService : ICompanyService
             throw new NotFoundException("Company profile not found.");
         }
 
-        var shop = await _shopRepository.FirstOrDefaultAsync(s => s.CompanyId == company.Id && s.IsActive, cancellationToken);
+        var shop = _currentUserService.ShopId.HasValue
+            ? await _shopRepository.FirstOrDefaultAsync(s => s.Id == _currentUserService.ShopId.Value && s.CompanyId == company.Id && s.IsActive, cancellationToken)
+            : null;
+        shop ??= await _shopRepository.FirstOrDefaultAsync(s => s.CompanyId == company.Id && s.IsActive, cancellationToken);
         if (shop == null)
         {
             throw new NotFoundException("Shop details not found.");
@@ -219,13 +319,19 @@ public class CompanyService : ICompanyService
 
         _shopRepository.Update(shop);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+        InvalidateCompanyCache(company.Id, shop.Id);
 
         return MapToShopConfigurationDto(company, shop);
     }
 
     public async Task<string> UploadLogoAsync(Stream fileStream, string fileName, string contentType, CancellationToken cancellationToken = default)
     {
-        var company = await _companyRepository.FirstOrDefaultAsync(c => c.IsActive, cancellationToken);
+        Company? company = null;
+        if (_currentUserService.CompanyId.HasValue && _currentUserService.CompanyId.Value > 0)
+        {
+            company = await _companyRepository.GetByIdAsync(_currentUserService.CompanyId.Value, cancellationToken);
+        }
+        company ??= await _companyRepository.FirstOrDefaultAsync(c => c.IsActive, cancellationToken);
         if (company == null)
         {
             throw new NotFoundException("Company profile not found. Please setup company first.");
@@ -266,6 +372,7 @@ public class CompanyService : ICompanyService
                         company.LogoStorageKey = pozoUrl;
                         _companyRepository.Update(company);
                         await _unitOfWork.SaveChangesAsync(cancellationToken);
+                        InvalidateCompanyCache();
                         return pozoUrl;
                     }
                 }
@@ -294,6 +401,7 @@ public class CompanyService : ICompanyService
         company.LogoStorageKey = storageKey;
         _companyRepository.Update(company);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+        InvalidateCompanyCache();
 
         return storageKey;
     }

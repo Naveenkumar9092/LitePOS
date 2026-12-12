@@ -6,6 +6,7 @@ import "../../../core/constants/api_endpoints.dart";
 import "../../../core/database/app_database.dart";
 import "../../../core/database/database_tables.dart";
 import "../../../core/network/dio_client.dart";
+import "../../sync/data/sync_repository.dart";
 import "../models/product_model.dart";
 
 class PagedProductsResult {
@@ -340,6 +341,13 @@ class ProductRepository {
       whereArgs: [id],
     );
 
+    await SyncRepository.enqueueOutbox(
+      _db,
+      entityType: "PRODUCT_UPDATE",
+      entityGuid: "prod-$id",
+      payload: {"productId": id, ...data},
+    );
+
     // 2. Next: sync with Online DB in background
     unawaited(() async {
       try {
@@ -360,6 +368,13 @@ class ProductRepository {
     // 1. FAST LOCAL-FIRST: Update SQLite immediately (0ms UI lag)
     await _updateLocalAvailability(id, isAvailable);
 
+    await SyncRepository.enqueueOutbox(
+      _db,
+      entityType: "PRODUCT_UPDATE",
+      entityGuid: "prod-avail-$id",
+      payload: {"productId": id, "isAvailable": isAvailable},
+    );
+
     // 2. Next: sync with Online DB in background
     unawaited(() async {
       try {
@@ -376,6 +391,13 @@ class ProductRepository {
   Future<bool> toggleStatus(int id, bool isActive) async {
     // 1. FAST LOCAL-FIRST: Update SQLite immediately (0ms UI lag)
     await _updateLocalStatus(id, isActive);
+
+    await SyncRepository.enqueueOutbox(
+      _db,
+      entityType: "PRODUCT_UPDATE",
+      entityGuid: "prod-status-$id",
+      payload: {"productId": id, "isActive": isActive},
+    );
 
     // 2. Next: sync with Online DB in background
     unawaited(() async {

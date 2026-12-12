@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using BillingPOS.Application.Interfaces;
 
 namespace BillingPOS.Api.Middleware;
 
@@ -6,11 +7,16 @@ public class RequestLoggingMiddleware
 {
     private readonly RequestDelegate _next;
     private readonly ILogger<RequestLoggingMiddleware> _logger;
+    private readonly IApiTelemetryTracker _telemetryTracker;
 
-    public RequestLoggingMiddleware(RequestDelegate next, ILogger<RequestLoggingMiddleware> logger)
+    public RequestLoggingMiddleware(
+        RequestDelegate next,
+        ILogger<RequestLoggingMiddleware> logger,
+        IApiTelemetryTracker telemetryTracker)
     {
         _next = next;
         _logger = logger;
+        _telemetryTracker = telemetryTracker;
     }
 
     public async Task InvokeAsync(HttpContext context)
@@ -31,6 +37,11 @@ public class RequestLoggingMiddleware
         {
             stopwatch.Stop();
             var statusCode = context.Response.StatusCode;
+            _telemetryTracker.RecordRequest(
+                request.Method,
+                request.Path.Value ?? "/",
+                statusCode,
+                stopwatch.ElapsedMilliseconds);
 
             _logger.LogInformation("HTTP {Method} {Path} completed with status {StatusCode} in {ElapsedMs}ms",
                 request.Method,

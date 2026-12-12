@@ -1,5 +1,6 @@
 using BillingPOS.Application.DTOs;
 using BillingPOS.Application.Interfaces;
+using BillingPOS.Domain.Constants;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -7,7 +8,7 @@ namespace BillingPOS.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/reports")]
-[Authorize]
+[Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Cashier}")]
 public class ReportsController : ControllerBase
 {
     private readonly IReportService _reportService;
@@ -21,7 +22,7 @@ public class ReportsController : ControllerBase
     /// Gets sales KPI summary for specified date range.
     /// </summary>
     [HttpGet("summary")]
-    [Authorize(Roles = "SAdmin,Admin,Cashier")]
+    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Cashier}")]
     [ProducesResponseType(typeof(ApiResponse<SalesReportSummaryDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetSalesSummary([FromQuery] ReportDateRangeFilterDto filter, CancellationToken cancellationToken)
     {
@@ -33,7 +34,7 @@ public class ReportsController : ControllerBase
     /// Gets daily sales trends for date range.
     /// </summary>
     [HttpGet("daily")]
-    [Authorize(Roles = "SAdmin,Admin,Cashier")]
+    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Cashier}")]
     [ProducesResponseType(typeof(ApiResponse<List<DailySalesDto>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetDailySalesReport([FromQuery] ReportDateRangeFilterDto filter, CancellationToken cancellationToken)
     {
@@ -45,7 +46,7 @@ public class ReportsController : ControllerBase
     /// Gets itemized sales breakdown ranked by top revenue.
     /// </summary>
     [HttpGet("products")]
-    [Authorize(Roles = "SAdmin,Admin,Cashier")]
+    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Cashier}")]
     [ProducesResponseType(typeof(ApiResponse<List<ProductSalesReportDto>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetProductSalesReport([FromQuery] ReportDateRangeFilterDto filter, CancellationToken cancellationToken)
     {
@@ -57,7 +58,7 @@ public class ReportsController : ControllerBase
     /// Gets category sales contribution breakdown.
     /// </summary>
     [HttpGet("categories")]
-    [Authorize(Roles = "SAdmin,Admin,Cashier")]
+    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Cashier}")]
     [ProducesResponseType(typeof(ApiResponse<List<CategorySalesReportDto>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetCategorySalesReport([FromQuery] ReportDateRangeFilterDto filter, CancellationToken cancellationToken)
     {
@@ -69,7 +70,7 @@ public class ReportsController : ControllerBase
     /// Gets cashier performance metrics and cash collected.
     /// </summary>
     [HttpGet("cashiers")]
-    [Authorize(Roles = "SAdmin,Admin")]
+    [Authorize(Roles = RoleConstants.Admin)]
     [ProducesResponseType(typeof(ApiResponse<List<CashierPerformanceReportDto>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetCashierPerformanceReport([FromQuery] ReportDateRangeFilterDto filter, CancellationToken cancellationToken)
     {
@@ -81,7 +82,7 @@ public class ReportsController : ControllerBase
     /// Gets GST tax slab breakdown and HSN summary.
     /// </summary>
     [HttpGet("gst")]
-    [Authorize(Roles = "SAdmin,Admin,Cashier")]
+    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Cashier}")]
     [ProducesResponseType(typeof(ApiResponse<GstSummaryReportDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetGstSummaryReport([FromQuery] ReportDateRangeFilterDto filter, CancellationToken cancellationToken)
     {
@@ -93,7 +94,7 @@ public class ReportsController : ControllerBase
     /// Gets hourly sales volume to identify peak cafe/dessert hours.
     /// </summary>
     [HttpGet("hourly")]
-    [Authorize(Roles = "SAdmin,Admin,Cashier")]
+    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Cashier}")]
     [ProducesResponseType(typeof(ApiResponse<List<HourlySalesDto>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetHourlySalesReport([FromQuery] ReportDateRangeFilterDto filter, CancellationToken cancellationToken)
     {
@@ -105,7 +106,7 @@ public class ReportsController : ControllerBase
     /// Gets payment mode distribution (Cash, UPI, Card).
     /// </summary>
     [HttpGet("payments")]
-    [Authorize(Roles = "SAdmin,Admin,Cashier")]
+    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Cashier}")]
     [ProducesResponseType(typeof(ApiResponse<List<PaymentModeBreakdownDto>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetPaymentModeBreakdown([FromQuery] ReportDateRangeFilterDto filter, CancellationToken cancellationToken)
     {
@@ -117,7 +118,7 @@ public class ReportsController : ControllerBase
     /// Exports invoice sales report as CSV.
     /// </summary>
     [HttpGet("export/csv")]
-    [Authorize(Roles = "SAdmin,Admin")]
+    [Authorize(Roles = RoleConstants.Admin)]
     public async Task<IActionResult> ExportSalesReportCsv([FromQuery] ReportDateRangeFilterDto filter, CancellationToken cancellationToken)
     {
         var bytes = await _reportService.ExportSalesReportCsvAsync(filter, cancellationToken);
