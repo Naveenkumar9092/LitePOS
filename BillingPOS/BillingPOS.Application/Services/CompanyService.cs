@@ -50,7 +50,10 @@ public class CompanyService : ICompanyService
         if (!_currentUserService.IsAuthenticated ||
             string.Equals(_currentUserService.Role, RoleConstants.SAdmin, StringComparison.OrdinalIgnoreCase))
         {
-            return await _companyRepository.FirstOrDefaultAsync(c => c.IsActive, cancellationToken);
+            return await _companyRepository.Query()
+                .Where(c => c.IsActive)
+                .OrderBy(c => c.Id)
+                .FirstOrDefaultAsync(cancellationToken);
         }
 
         throw new UnauthorizedAccessException("Authenticated tenant context is required.");

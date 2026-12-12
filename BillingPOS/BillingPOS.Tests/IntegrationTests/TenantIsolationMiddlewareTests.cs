@@ -90,12 +90,13 @@ public class TenantIsolationMiddlewareTests : IClassFixture<WebApplicationFactor
             var db = scope.ServiceProvider.GetRequiredService<BillingPOSDbContext>();
             var cache = scope.ServiceProvider.GetRequiredService<IMemoryCache>();
 
+            var uniqueTag = Guid.NewGuid().ToString("N")[..10];
             var suspendedCo = new Company
             {
                 AppId = 1,
-                TenantCode = "SUSP-TEST-01",
+                TenantCode = $"SUSP-{uniqueTag}",
                 CompanyName = "Suspended Tenant Store",
-                Email = "suspended@test.com",
+                Email = $"suspended-{uniqueTag}@test.com",
                 MobileNumber = "9000000099",
                 IsActive = false,
                 TenantStatus = TenantStatus.Suspended
