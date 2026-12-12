@@ -1,5 +1,6 @@
 import "dart:typed_data";
 import "package:flutter_riverpod/flutter_riverpod.dart";
+import "../../billing/models/billing_invoice_model.dart";
 import "../data/hardware_repository.dart";
 import "../models/discovered_printer_model.dart";
 import "../models/printer_model.dart";
@@ -358,6 +359,68 @@ class HardwareNotifier extends StateNotifier<HardwareState> {
       config: config,
     );
     return directPrintRaw(config, bytes);
+  }
+
+  static const _defaultFallbackPrinter = PrinterConfigurationModel(
+    id: 1,
+    printerName: "LS (PMN-1.5-EC2518)",
+    connectionType: PrinterConnectionType.bluetooth,
+    bluetoothMacAddress: "66:32:35:57:B0:8D",
+    paperSize: PrinterPaperSize.mm58,
+    characterColumns: 32,
+    isDefault: true,
+    autoCutReceipt: true,
+    printQrCode: true,
+    isActive: true,
+  );
+
+  /// Prints a retail invoice directly to the physical thermal receipt printer (e.g. LS Bluetooth or Network).
+  Future<bool> directPrintInvoice({
+    required BillingInvoiceModel invoice,
+    PrinterConfigurationModel? printer,
+    String? shopName,
+    String? cashierName,
+    String? upiId,
+  }) async {
+    // 1. Resolve printer: passed printer -> default printer -> bluetooth printer (LS) -> fallback
+    var targetPrinter = printer ?? state.defaultPrinter;
+    if (targetPrinter == null || (targetPrinter.connectionType == PrinterConnectionType.network && state.printers.any((p) => p.connectionType == PrinterConnectionType.bluetooth))) {
+      targetPrinter = state.printers.firstWhere(
+        (p) => p.connectionType == PrinterConnectionType.bluetooth && p.isActive,
+        orElse: () => targetPrinter ?? (state.printers.isNotEmpty ? state.printers.first : _defaultFallbackPrinter),
+      );
+    }
+    targetPrinter ??= _defaultFallbackPrinter;
+
+    final itemsList = invoice.items.map((it) => {
+      "productName": it.productNameSnapshot,
+      "quantity": it.quantity,
+      "unitPrice": it.unitPrice,
+      "lineTotal": it.lineTotal,
+    }).toList();
+
+    final paymentMode = invoice.payments.isNotEmpty
+        ? invoice.payments.first.paymentModeName
+        : "Cash";
+
+    final bytes = EscPosGenerator.buildInvoiceReceipt(
+      config: targetPrinter,
+      shopName: shopName ?? (invoice.shopName.isNotEmpty ? invoice.shopName : "PulsePOS Store"),
+      invoiceNumber: invoice.invoiceNumber,
+      cashierName: cashierName ?? (invoice.cashierName.isNotEmpty ? invoice.cashierName : "Admin"),
+      customerName: invoice.customerName ?? "Walk-in Customer",
+      customerMobile: invoice.customerMobile ?? "",
+      items: itemsList,
+      subTotal: invoice.subTotal,
+      discountAmount: invoice.discountAmount,
+      taxAmount: invoice.taxAmount,
+      grandTotal: invoice.grandTotal,
+      paymentMode: paymentMode,
+      upiId: upiId,
+      footerNote: targetPrinter.footerCustomText,
+    );
+
+    return directPrintRaw(targetPrinter, bytes);
   }
 
   void clearMessages() {

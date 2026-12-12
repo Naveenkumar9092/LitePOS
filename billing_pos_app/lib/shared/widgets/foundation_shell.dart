@@ -743,57 +743,66 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
                 ]
               : null,
         ),
-        child: Row(
-          mainAxisAlignment:
-              _isSidebarExpanded ? MainAxisAlignment.start : MainAxisAlignment.center,
-          children: [
-            Icon(
-              isSelected ? item.selectedIcon : item.icon,
-              size: 20,
-              color: isSelected
-                  ? roleNeonColor
-                  : (isDark ? Colors.white70 : AppColors.textSecondary),
-            ),
-            if (_isSidebarExpanded) ...[
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  item.label,
-                  style: GoogleFonts.dmSans(
-                    fontSize: 13,
-                    fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+        child: ClipRect(
+          child: _isSidebarExpanded
+              ? Row(
+                  mainAxisAlignment: MainAxisAlignment.start,
+                children: [
+                  Icon(
+                    isSelected ? item.selectedIcon : item.icon,
+                    size: 20,
                     color: isSelected
-                        ? (isDark ? Colors.white : AppColors.textPrimary)
+                        ? roleNeonColor
                         : (isDark ? Colors.white70 : AppColors.textSecondary),
                   ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              if (item.badge != null)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: roleNeonColor,
-                    borderRadius: BorderRadius.circular(6),
-                    boxShadow: [
-                      BoxShadow(
-                        color: roleNeonColor.withValues(alpha: 0.4),
-                        blurRadius: 4,
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      item.label,
+                      style: GoogleFonts.dmSans(
+                        fontSize: 13,
+                        fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                        color: isSelected
+                            ? (isDark ? Colors.white : AppColors.textPrimary)
+                            : (isDark ? Colors.white70 : AppColors.textSecondary),
                       ),
-                    ],
-                  ),
-                  child: Text(
-                    item.badge!,
-                    style: GoogleFonts.dmSans(
-                      fontSize: 8,
-                      fontWeight: FontWeight.w800,
-                      color: Colors.white,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
+                  if (item.badge != null)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: roleNeonColor,
+                        borderRadius: BorderRadius.circular(6),
+                        boxShadow: [
+                          BoxShadow(
+                            color: roleNeonColor.withValues(alpha: 0.4),
+                            blurRadius: 4,
+                          ),
+                        ],
+                      ),
+                      child: Text(
+                        item.badge!,
+                        style: GoogleFonts.dmSans(
+                          fontSize: 8,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                ],
+              )
+            : Center(
+                child: Icon(
+                  isSelected ? item.selectedIcon : item.icon,
+                  size: 20,
+                  color: isSelected
+                      ? roleNeonColor
+                      : (isDark ? Colors.white70 : AppColors.textSecondary),
                 ),
-            ],
-          ],
+              ),
         ),
       ),
     );
@@ -825,63 +834,12 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
         horizontal: _isSidebarExpanded ? 12 : 8,
         vertical: 12,
       ),
-      child: _isSidebarExpanded
-          ? Row(
-              children: [
-                CircleAvatar(
-                  radius: 17,
-                  backgroundColor: roleNeonColor.withValues(alpha: 0.20),
-                  child: Icon(
-                    user?.isSAdmin == true
-                        ? Icons.shield_rounded
-                        : user?.isAdmin == true
-                            ? Icons.admin_panel_settings_rounded
-                            : Icons.point_of_sale_rounded,
-                    size: 18,
-                    color: roleNeonColor,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        user?.username ?? "User",
-                        style: GoogleFonts.dmSans(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          color: isDark ? Colors.white : AppColors.textPrimary,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      Text(
-                        user?.roleName ?? "Cashier",
-                        style: GoogleFonts.dmSans(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          color: roleNeonColor,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.logout_rounded, size: 18, color: AppColors.error),
-                  tooltip: "Sign Out",
-                  onPressed: () => _safeLogout(context),
-                ),
-              ],
-            )
-          : Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Tooltip(
-                  message: "${user?.username ?? 'User'} (${user?.roleName ?? ''})",
-                  child: CircleAvatar(
-                    radius: 16,
+      child: ClipRect(
+        child: _isSidebarExpanded
+            ? Row(
+                children: [
+                  CircleAvatar(
+                    radius: 17,
                     backgroundColor: roleNeonColor.withValues(alpha: 0.20),
                     child: Icon(
                       user?.isSAdmin == true
@@ -889,19 +847,72 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
                           : user?.isAdmin == true
                               ? Icons.admin_panel_settings_rounded
                               : Icons.point_of_sale_rounded,
-                      size: 16,
+                      size: 18,
                       color: roleNeonColor,
                     ),
                   ),
-                ),
-                const SizedBox(height: 6),
-                IconButton(
-                  icon: const Icon(Icons.logout_rounded, size: 18, color: AppColors.error),
-                  tooltip: "Sign Out",
-                  onPressed: () => _safeLogout(context),
-                ),
-              ],
-            ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          user?.username ?? "User",
+                          style: GoogleFonts.dmSans(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: isDark ? Colors.white : AppColors.textPrimary,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Text(
+                          user?.roleName ?? "Cashier",
+                          style: GoogleFonts.dmSans(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: roleNeonColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.logout_rounded, size: 18, color: AppColors.error),
+                    tooltip: "Sign Out",
+                    onPressed: () => _safeLogout(context),
+                  ),
+                ],
+              )
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Tooltip(
+                    message: "${user?.username ?? 'User'} (${user?.roleName ?? ''})",
+                    child: CircleAvatar(
+                      radius: 16,
+                      backgroundColor: roleNeonColor.withValues(alpha: 0.20),
+                      child: Icon(
+                        user?.isSAdmin == true
+                            ? Icons.shield_rounded
+                            : user?.isAdmin == true
+                                ? Icons.admin_panel_settings_rounded
+                                : Icons.point_of_sale_rounded,
+                        size: 16,
+                        color: roleNeonColor,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  IconButton(
+                    icon: const Icon(Icons.logout_rounded, size: 18, color: AppColors.error),
+                    tooltip: "Sign Out",
+                    onPressed: () => _safeLogout(context),
+                  ),
+                ],
+              ),
+      ),
     );
   }
 }

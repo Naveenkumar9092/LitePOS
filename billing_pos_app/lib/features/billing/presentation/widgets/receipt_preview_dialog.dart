@@ -1,12 +1,15 @@
+import "package:flutter/foundation.dart";
 import "package:flutter/material.dart";
+import "package:flutter_riverpod/flutter_riverpod.dart";
 import "package:billing_pos_app/core/theme/app_colors.dart";
 import "package:billing_pos_app/core/services/softcopy_service.dart";
 import "package:billing_pos_app/core/utilities/currency_formatter.dart";
 import "package:billing_pos_app/core/utilities/date_formatter.dart";
 import "package:billing_pos_app/shared/widgets/app_button.dart";
 import "package:billing_pos_app/features/billing/models/billing_invoice_model.dart";
+import "package:billing_pos_app/features/hardware/presentation/hardware_state.dart";
 
-class ReceiptPreviewDialog extends StatelessWidget {
+class ReceiptPreviewDialog extends ConsumerWidget {
   final BillingInvoiceModel invoice;
   final bool isReprint;
 
@@ -17,7 +20,7 @@ class ReceiptPreviewDialog extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return Dialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: ConstrainedBox(
@@ -211,13 +214,49 @@ class ReceiptPreviewDialog extends StatelessWidget {
                     },
                   ),
 
-                  // Thermal Print Receipt (58mm / 80mm Roll)
-                  ElevatedButton.icon(
+                  // 1. Direct Physical Thermal Print (High-Speed ESC/POS to LS Bluetooth Printer)
+                  FilledButton.icon(
                     icon: const Icon(Icons.print_rounded, size: 18),
-                    label: const Text("Print Receipt"),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primary,
+                    label: const Text("Direct Thermal Print"),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF0D9488),
                       foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                    onPressed: () async {
+                      if (kIsWeb) {
+                        final receiptPdf = await SoftcopyService.instance.generateThermalReceiptPdf(invoice, is58mm: true);
+                        if (context.mounted) {
+                          await SoftcopyService.instance.previewOrPrintPdf(
+                            context: context,
+                            pdfBytes: receiptPdf,
+                            title: "Receipt_${invoice.invoiceNumber}",
+                            fileName: "Receipt_${invoice.invoiceNumber}.pdf",
+                            pageFormat: PdfPageFormat.roll57,
+                          );
+                        }
+                        return;
+                      }
+                      final ok = await ref.read(hardwareNotifierProvider.notifier).directPrintInvoice(invoice: invoice);
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(ok
+                                ? "Receipt #${invoice.invoiceNumber} printed successfully!"
+                                : "Thermal print failed: Please ensure Bluetooth is ON and printer 'LS' is connected."),
+                            backgroundColor: ok ? AppColors.primary : AppColors.error,
+                          ),
+                        );
+                      }
+                    },
+                  ),
+
+                  // 2. System Print Spooler / PDF Preview
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.print_outlined, size: 18),
+                    label: const Text("System Spooler Print"),
+                    style: OutlinedButton.styleFrom(
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                     ),

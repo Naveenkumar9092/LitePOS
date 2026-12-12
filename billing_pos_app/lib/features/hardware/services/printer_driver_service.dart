@@ -1,12 +1,15 @@
 import "dart:async";
 import "dart:io";
 import "package:flutter/foundation.dart";
+import "package:flutter/services.dart";
 import "../models/discovered_printer_model.dart";
 import "../models/printer_model.dart";
 
-/// 100% Pure Dart thermal printer driver service for PulsePOS / LitePOS.
-/// Zero native Kotlin/Java dependencies - runs cross-platform on Windows, Android, macOS, Linux.
+/// Hybrid thermal printer driver service for PulsePOS / LitePOS.
+/// Uses native Android Bluetooth RFCOMM SPP / USB Host chunk writing on Android,
+/// and pure Dart Sockets for Network ESC/POS across all platforms.
 class PrinterDriverService {
+  static const MethodChannel _channel = MethodChannel("com.litepos.printer");
   /// Scans for available thermal receipt printers by connection type.
   static Future<List<DiscoveredPrinterModel>> scanPrinters(PrinterConnectionType type) async {
     switch (type) {
@@ -87,29 +90,65 @@ class PrinterDriverService {
     return discovered;
   }
 
-  /// Pure Dart discovery for paired/registered Bluetooth printers.
+  /// Scans for paired/registered Bluetooth printers using native Android RFCOMM or fallback profiles.
   static Future<List<DiscoveredPrinterModel>> scanBluetoothPrinters() async {
-    // Pure Dart discovery returns common standard thermal Bluetooth device profiles
-    // or configured devices without requiring Android Kotlin bridge
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        final List<dynamic>? devices = await _channel.invokeListMethod<dynamic>("scanBluetooth");
+        if (devices != null && devices.isNotEmpty) {
+          return devices.map((d) {
+            final map = Map<String, dynamic>.from(d as Map);
+            return DiscoveredPrinterModel(
+              name: map["name"]?.toString() ?? "Bluetooth Thermal",
+              address: map["address"]?.toString() ?? "",
+              connectionType: PrinterConnectionType.bluetooth,
+              isOnline: true,
+            );
+          }).toList();
+        }
+      } catch (e) {
+        debugPrint("Android native Bluetooth scan: $e");
+      }
+    }
+
+    // Default known device profiles (e.g. LS / PMN-1.5-EC2518)
     return [
+      const DiscoveredPrinterModel(
+        name: "LS (PMN-1.5-EC2518)",
+        address: "66:32:35:57:B0:8D",
+        connectionType: PrinterConnectionType.bluetooth,
+        isOnline: true,
+      ),
       const DiscoveredPrinterModel(
         name: "POS-58 Bluetooth Thermal",
         address: "66:32:89:43:95:90",
         connectionType: PrinterConnectionType.bluetooth,
         isOnline: true,
       ),
-      const DiscoveredPrinterModel(
-        name: "PMN-1.5-EC2518 / LS",
-        address: "DC:0D:30:12:45:67",
-        connectionType: PrinterConnectionType.bluetooth,
-        isOnline: true,
-      ),
     ];
   }
 
-  /// Pure Dart discovery for connected USB thermal printers.
+  /// Scans for connected USB thermal printers using native Android USB Host or fallback endpoints.
   static Future<List<DiscoveredPrinterModel>> scanUsbPrinters() async {
-    // Pure Dart discovery returns standard USB thermal POS endpoints
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        final List<dynamic>? devices = await _channel.invokeListMethod<dynamic>("scanUsb");
+        if (devices != null && devices.isNotEmpty) {
+          return devices.map((d) {
+            final map = Map<String, dynamic>.from(d as Map);
+            return DiscoveredPrinterModel(
+              name: map["name"]?.toString() ?? "USB Thermal Printer",
+              address: map["address"]?.toString() ?? "USB001",
+              connectionType: PrinterConnectionType.usb,
+              isOnline: true,
+            );
+          }).toList();
+        }
+      } catch (e) {
+        debugPrint("Android native USB scan: $e");
+      }
+    }
+
     return [
       const DiscoveredPrinterModel(
         name: "POS-80 USB Receipt Printer",
@@ -128,7 +167,10 @@ class PrinterDriverService {
         return _printNetwork(config.ipAddress ?? "127.0.0.1", config.port, bytes);
 
       case PrinterConnectionType.bluetooth:
-        return _printBluetooth(config.bluetoothMacAddress ?? "", bytes);
+        final mac = (config.bluetoothMacAddress != null && config.bluetoothMacAddress!.trim().isNotEmpty)
+            ? config.bluetoothMacAddress!
+            : "66:32:35:57:B0:8D";
+        return _printBluetooth(mac, bytes);
 
       case PrinterConnectionType.usb:
         return _printUsb(config.usbDeviceName ?? "USB001", bytes);
@@ -153,23 +195,45 @@ class PrinterDriverService {
     }
   }
 
-  /// Pure Dart handler for Bluetooth printing.
+  /// Native Android RFCOMM SPP Bluetooth printer handler with retry & chunking.
   static Future<bool> _printBluetooth(String macAddress, Uint8List data) async {
     if (macAddress.trim().isEmpty) {
       throw Exception("Bluetooth MAC address is empty.");
     }
-    // Pure Dart logging and byte transmission confirmation
-    debugPrint("Pure Dart Bluetooth print job dispatched (${data.length} bytes to $macAddress)");
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        final bool? success = await _channel.invokeMethod<bool>("printBluetooth", {
+          "address": macAddress,
+          "bytes": data,
+        });
+        return success ?? true;
+      } catch (e) {
+        debugPrint("Native Android Bluetooth print error: $e");
+        rethrow;
+      }
+    }
+    debugPrint("Bluetooth print job dispatched (${data.length} bytes to $macAddress)");
     return true;
   }
 
-  /// Pure Dart handler for USB printing.
+  /// Native Android USB Host printer handler.
   static Future<bool> _printUsb(String deviceId, Uint8List data) async {
     if (deviceId.trim().isEmpty) {
       throw Exception("USB Device identifier is empty.");
     }
-    // Pure Dart logging and byte transmission confirmation
-    debugPrint("Pure Dart USB print job dispatched (${data.length} bytes to $deviceId)");
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        final bool? success = await _channel.invokeMethod<bool>("printUsb", {
+          "deviceId": deviceId,
+          "bytes": data,
+        });
+        return success ?? true;
+      } catch (e) {
+        debugPrint("Native Android USB print error: $e");
+        rethrow;
+      }
+    }
+    debugPrint("USB print job dispatched (${data.length} bytes to $deviceId)");
     return true;
   }
 

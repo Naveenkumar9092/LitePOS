@@ -1,11 +1,14 @@
 import "dart:async";
+import "package:flutter/foundation.dart";
 import "package:flutter/material.dart";
 import "package:flutter_riverpod/flutter_riverpod.dart";
 import "package:go_router/go_router.dart";
 import "package:google_fonts/google_fonts.dart";
 import "package:intl/intl.dart";
+import "package:pdf/pdf.dart";
 import "package:billing_pos_app/core/constants/api_endpoints.dart";
 import "package:billing_pos_app/core/routing/route_names.dart";
+import "package:billing_pos_app/core/services/softcopy_service.dart";
 import "package:billing_pos_app/core/theme/app_colors.dart";
 import "package:billing_pos_app/core/utilities/currency_formatter.dart";
 import "package:billing_pos_app/shared/widgets/app_loader.dart";
@@ -18,6 +21,7 @@ import "../../products/presentation/product_state.dart";
 import "billing_state.dart";
 import "cart_state.dart";
 import "package:billing_pos_app/shared/widgets/app_toast.dart";
+import "../../hardware/presentation/hardware_state.dart";
 import "widgets/held_bills_dialog.dart";
 import "widgets/payment_dialog.dart";
 import "widgets/receipt_preview_dialog.dart";
@@ -121,6 +125,37 @@ class _PosBillingScreenState extends ConsumerState<PosBillingScreen> {
 
       if (invoice != null && mounted) {
         AppToast.showSuccess(context, "Sale completed! Invoice #${invoice.invoiceNumber}");
+
+        if (kIsWeb) {
+          // In Web / Chrome mode: Open browser thermal print dialog
+          SoftcopyService.instance.generateThermalReceiptPdf(invoice, is58mm: true).then((pdfBytes) {
+            if (mounted) {
+              SoftcopyService.instance.previewOrPrintPdf(
+                context: context,
+                pdfBytes: pdfBytes,
+                title: "Receipt_${invoice.invoiceNumber}",
+                fileName: "Receipt_${invoice.invoiceNumber}.pdf",
+                pageFormat: PdfPageFormat.roll57,
+              );
+            }
+          });
+        } else {
+          // In Android mode: Direct Bluetooth ESC/POS print to LS
+          ref.read(hardwareNotifierProvider.notifier).directPrintInvoice(invoice: invoice).then((printed) {
+            if (mounted) {
+              if (printed) {
+                AppToast.showSuccess(context, "Receipt #${invoice.invoiceNumber} printed to LS!");
+              } else {
+                AppToast.showWarning(context, "Could not send to LS. Verify Bluetooth is ON.");
+              }
+            }
+          }).catchError((e) {
+            if (mounted) {
+              AppToast.showError(context, "Print error: $e");
+            }
+          });
+        }
+
         showDialog(
           context: context,
           barrierDismissible: false,
@@ -541,6 +576,14 @@ class _PosBillingScreenState extends ConsumerState<PosBillingScreen> {
                 onPressed: _openReprintDialog,
               ),
               const SizedBox(width: 2),
+              IconButton(
+                icon: const Icon(Icons.print_rounded, size: 22, color: AppColors.primary),
+                tooltip: "Thermal Printer (LS)",
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                onPressed: () => context.push(RouteNames.hardware),
+              ),
+              const SizedBox(width: 2),
               Badge(
                 label: Text(
                   "${cartState.totalItemsCount}",
@@ -747,6 +790,21 @@ class _PosBillingScreenState extends ConsumerState<PosBillingScreen> {
                 ),
                 onPressed: _openHeldBillsDialog,
               ),
+            ),
+            const SizedBox(width: 8),
+
+            // Thermal Printer Status & Direct Settings Button
+            OutlinedButton.icon(
+              icon: const Icon(Icons.print_rounded, size: 17, color: AppColors.primary),
+              label: Text("Printer (LS)", style: GoogleFonts.dmSans(fontWeight: FontWeight.bold, fontSize: 12)),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.textPrimary,
+                side: const BorderSide(color: Color(0xFFCCE4E9)),
+                backgroundColor: const Color(0xFFF8FAFC),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              onPressed: () => context.push(RouteNames.hardware),
             ),
             const SizedBox(width: 8),
 

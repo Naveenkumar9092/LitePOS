@@ -1,4 +1,5 @@
 import "dart:async";
+import "package:flutter/foundation.dart";
 import "package:flutter/material.dart";
 import "package:flutter_riverpod/flutter_riverpod.dart";
 import "package:google_fonts/google_fonts.dart";
@@ -10,6 +11,7 @@ import "package:billing_pos_app/features/billing/models/billing_invoice_model.da
 import "package:billing_pos_app/features/billing/presentation/billing_state.dart";
 import "package:billing_pos_app/shared/widgets/app_loader.dart";
 import "package:billing_pos_app/shared/widgets/app_toast.dart";
+import "package:billing_pos_app/features/hardware/presentation/hardware_state.dart";
 import "receipt_preview_dialog.dart";
 
 class ReprintInvoiceDialog extends ConsumerStatefulWidget {
@@ -76,15 +78,27 @@ class _ReprintInvoiceDialogState extends ConsumerState<ReprintInvoiceDialog> {
 
   Future<void> _quickThermalPrint(BillingInvoiceModel invoice) async {
     try {
-      final receiptPdf = await SoftcopyService.instance.generateThermalReceiptPdf(invoice, is58mm: true);
+      if (kIsWeb) {
+        final receiptPdf = await SoftcopyService.instance.generateThermalReceiptPdf(invoice, is58mm: true);
+        if (mounted) {
+          await SoftcopyService.instance.previewOrPrintPdf(
+            context: context,
+            pdfBytes: receiptPdf,
+            title: "Receipt_${invoice.invoiceNumber}",
+            fileName: "Receipt_${invoice.invoiceNumber}.pdf",
+            pageFormat: PdfPageFormat.roll57,
+          );
+        }
+        return;
+      }
+
+      final ok = await ref.read(hardwareNotifierProvider.notifier).directPrintInvoice(invoice: invoice);
       if (mounted) {
-        await SoftcopyService.instance.previewOrPrintPdf(
-          context: context,
-          pdfBytes: receiptPdf,
-          title: "Receipt_${invoice.invoiceNumber}",
-          fileName: "Receipt_${invoice.invoiceNumber}.pdf",
-          pageFormat: PdfPageFormat.roll57,
-        );
+        if (ok) {
+          AppToast.showSuccess(context, "Receipt #${invoice.invoiceNumber} printed successfully!");
+        } else {
+          AppToast.showWarning(context, "Bluetooth print failed. Verify printer 'LS' is ON.");
+        }
       }
     } catch (e) {
       if (mounted) {

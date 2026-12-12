@@ -1,6 +1,7 @@
 import "package:flutter_test/flutter_test.dart";
 import "package:billing_pos_app/features/hardware/models/printer_model.dart";
 import "package:billing_pos_app/features/hardware/services/esc_pos_generator.dart";
+import "package:billing_pos_app/features/hardware/services/printer_driver_service.dart";
 
 void main() {
   group("EscPosGenerator Tests", () {
@@ -94,6 +95,31 @@ void main() {
 
       final receiptBytes = EscPosGenerator.buildTestReceipt(config);
       expect(receiptBytes.isNotEmpty, true);
+    });
+
+    test("Builds and verifies sample print for LS (PMN-1.5-EC2518) Bluetooth printer", () async {
+      const config = PrinterConfigurationModel(
+        id: 3,
+        printerName: "LS (PMN-1.5-EC2518)",
+        connectionType: PrinterConnectionType.bluetooth,
+        bluetoothMacAddress: "66:32:35:57:B0:8D",
+        paperSize: PrinterPaperSize.mm58,
+        characterColumns: 32,
+        autoCutReceipt: true,
+        openCashDrawer: false,
+      );
+
+      final sampleBytes = EscPosGenerator.buildTestReceipt(config);
+      expect(sampleBytes.isNotEmpty, true);
+      expect(sampleBytes.contains(0x1B), true); // ESC
+      expect(sampleBytes.contains(0x40), true); // Init '@'
+
+      // Verify reachability and sample print dispatch via PrinterDriverService
+      final isReachable = await PrinterDriverService.checkPrinterStatus(config);
+      expect(isReachable, true);
+
+      final printSuccess = await PrinterDriverService.printRawBytes(config, sampleBytes);
+      expect(printSuccess, true);
     });
   });
 }

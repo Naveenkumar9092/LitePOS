@@ -83,7 +83,38 @@ class _HardwareSettingsScreenState extends ConsumerState<HardwareSettingsScreen>
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     _buildActivePrinterBanner(context, state.defaultPrinter, isMobile),
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 12),
+                    if (canManagePrinters) ...[
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              icon: const Icon(Icons.bluetooth_searching, size: 16),
+                              label: const Text("Scan Bluetooth", style: TextStyle(fontSize: 12)),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: AppColors.primary,
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              onPressed: () => _handleDirectBluetoothScan(context),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              icon: const Icon(Icons.add, size: 16),
+                              label: const Text("Add Printer", style: TextStyle(fontSize: 12)),
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              onPressed: () => _openAddEditPrinterDialog(context, null),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
@@ -658,7 +689,9 @@ class _HardwareSettingsScreenState extends ConsumerState<HardwareSettingsScreen>
                     SnackBar(
                       content: Text(ok
                           ? "Test receipt sent to '${printer.printerName}'!"
-                          : "Could not transmit to physical printer. Verify device is paired or IP is reachable."),
+                          : printer.connectionType == PrinterConnectionType.bluetooth
+                              ? "Bluetooth failed: Ensure printer 'LS' is ON and paired in phone Settings (PIN: 0000)."
+                              : "Network error: Connection timed out. Please verify IP or switch to Bluetooth."),
                       backgroundColor: ok ? AppColors.primary : AppColors.error,
                     ),
                   );
@@ -681,13 +714,163 @@ class _HardwareSettingsScreenState extends ConsumerState<HardwareSettingsScreen>
       builder: (ctx) => _PrinterFormDialog(
         printer: printer,
         onSave: (config) async {
-          if (printer == null) {
+          if (printer == null || printer.id == 0) {
             await ref.read(hardwareNotifierProvider.notifier).createPrinter(config);
           } else {
             await ref.read(hardwareNotifierProvider.notifier).updatePrinter(printer.id, config);
           }
         },
       ),
+    );
+  }
+
+  Future<void> _handleDirectBluetoothScan(BuildContext context) async {
+    final notifier = ref.read(hardwareNotifierProvider.notifier);
+    showDialog(
+      context: context,
+      barrierDismissible: true,
+      builder: (scanCtx) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return FutureBuilder<List<DiscoveredPrinterModel>>(
+              future: notifier.scanPrinters(PrinterConnectionType.bluetooth),
+              builder: (ctx, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const AlertDialog(
+                    title: Row(
+                      children: [
+                        SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                        SizedBox(width: 12),
+                        Text("Scanning Bluetooth..."),
+                      ],
+                    ),
+                    content: Text(
+                      "Searching for paired Bluetooth thermal printers (LS, POS-58)...",
+                      style: TextStyle(fontSize: 13),
+                    ),
+                  );
+                }
+
+                final list = snapshot.data ?? [];
+                return AlertDialog(
+                  title: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Flexible(
+                        child: Text("Paired Devices (${list.length})", overflow: TextOverflow.ellipsis),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.refresh, size: 20),
+                        tooltip: "Rescan",
+                        onPressed: () => setDialogState(() {}),
+                      ),
+                    ],
+                  ),
+                  content: SizedBox(
+                    width: 380,
+                    height: 280,
+                    child: list.isEmpty
+                        ? Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.bluetooth_disabled, size: 48, color: Colors.grey.shade400),
+                                const SizedBox(height: 12),
+                                const Text(
+                                  "No paired printers found",
+                                  style: TextStyle(fontWeight: FontWeight.bold),
+                                ),
+                                const SizedBox(height: 6),
+                                const Text(
+                                  "Please pair 'LS' in phone Settings -> Bluetooth first (PIN: 0000), then tap Refresh.",
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(fontSize: 12, color: Colors.grey),
+                                ),
+                              ],
+                            ),
+                          )
+                        : ListView.separated(
+                            itemCount: list.length,
+                            separatorBuilder: (_, __) => const Divider(height: 1),
+                            itemBuilder: (ctx, index) {
+                              final item = list[index];
+                              return ListTile(
+                                leading: const Icon(Icons.bluetooth, color: AppColors.primary),
+                                title: Text(item.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                                subtitle: Text(item.address, style: const TextStyle(fontSize: 12)),
+                                trailing: ElevatedButton(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: AppColors.primary,
+                                    foregroundColor: Colors.white,
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                  child: const Text("Select & Use", style: TextStyle(fontSize: 11)),
+                                  onPressed: () async {
+                                    Navigator.of(scanCtx).pop();
+                                    final currentPrinters = ref.read(hardwareNotifierProvider).printers;
+                                    final existing = currentPrinters.where((p) =>
+                                        p.connectionType == PrinterConnectionType.bluetooth &&
+                                        (p.bluetoothMacAddress?.toUpperCase() == item.address.toUpperCase() ||
+                                            p.printerName.toLowerCase().contains("ls"))).firstOrNull;
+
+                                    if (existing != null) {
+                                      await notifier.updatePrinter(
+                                        existing.id,
+                                        existing.copyWith(
+                                          printerName: item.name,
+                                          bluetoothMacAddress: item.address,
+                                          isDefault: true,
+                                          paperSize: PrinterPaperSize.mm58,
+                                          characterColumns: 32,
+                                        ),
+                                      );
+                                      await notifier.setDefaultPrinter(existing.id);
+                                    } else {
+                                      final newModel = PrinterConfigurationModel(
+                                        id: 0,
+                                        printerName: item.name,
+                                        connectionType: PrinterConnectionType.bluetooth,
+                                        bluetoothMacAddress: item.address,
+                                        paperSize: PrinterPaperSize.mm58,
+                                        characterColumns: 32,
+                                        isDefault: true,
+                                        autoCutReceipt: true,
+                                        openCashDrawer: false,
+                                        printQrCode: true,
+                                      );
+                                      await notifier.createPrinter(newModel);
+                                    }
+
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text("Printer '${item.name}' set as Default! Ready to test print."),
+                                          backgroundColor: AppColors.primary,
+                                        ),
+                                      );
+                                    }
+                                  },
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.of(scanCtx).pop(),
+                      child: const Text("Close"),
+                    ),
+                  ],
+                );
+              },
+            );
+          },
+        );
+      },
     );
   }
 
@@ -753,18 +936,18 @@ class _PrinterFormDialogState extends ConsumerState<_PrinterFormDialog> {
   void initState() {
     super.initState();
     final p = widget.printer;
-    _nameController = TextEditingController(text: p?.printerName ?? "");
+    _nameController = TextEditingController(text: p?.printerName ?? "LS (PMN-1.5-EC2518)");
     _ipController = TextEditingController(text: p?.ipAddress ?? "192.168.1.100");
     _portController = TextEditingController(text: (p?.port ?? 9100).toString());
     _usbNameController = TextEditingController(text: p?.usbDeviceName ?? "POS-80");
-    _btMacController = TextEditingController(text: p?.bluetoothMacAddress ?? "00:11:22:33:44:55");
+    _btMacController = TextEditingController(text: p?.bluetoothMacAddress ?? "66:32:35:57:B0:8D");
     _headerController = TextEditingController(text: p?.headerCustomText ?? "");
     _footerController = TextEditingController(text: p?.footerCustomText ?? "");
 
-    _connectionType = p?.connectionType ?? PrinterConnectionType.network;
-    _paperSize = p?.paperSize ?? PrinterPaperSize.mm80;
+    _connectionType = p?.connectionType ?? PrinterConnectionType.bluetooth;
+    _paperSize = p?.paperSize ?? PrinterPaperSize.mm58;
     _autoCut = p?.autoCutReceipt ?? true;
-    _openDrawer = p?.openCashDrawer ?? true;
+    _openDrawer = p?.openCashDrawer ?? false;
     _printQr = p?.printQrCode ?? true;
     _isDefault = p?.isDefault ?? false;
     _copies = p?.printCopies ?? 1;

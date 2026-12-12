@@ -258,24 +258,60 @@ Thermal Printer Working Properly!
       if (jsonStr != null && jsonStr.isNotEmpty) {
         final decoded = jsonDecode(jsonStr) as List;
         final list = decoded.map((e) => PrinterConfigurationModel.fromJson(e as Map<String, dynamic>)).toList();
-        if (list.isNotEmpty) return list;
+
+        // Auto-fix typo in B0:0D -> B0:8D if present in local storage
+        bool needsSave = false;
+        final fixedList = list.map((p) {
+          if (p.bluetoothMacAddress == "66:32:35:57:B0:0D") {
+            needsSave = true;
+            return p.copyWith(bluetoothMacAddress: "66:32:35:57:B0:8D");
+          }
+          return p;
+        }).toList();
+
+        if (needsSave) {
+          await _saveLocalPrinters(fixedList);
+          return fixedList;
+        }
+
+        // Auto-upgrade legacy cache if it only contains the old dummy 192.168.1.100 Network printer
+        final isOldDummyOnly = list.length == 1 &&
+            list.first.ipAddress == "192.168.1.100" &&
+            list.first.connectionType == PrinterConnectionType.network;
+        if (list.isNotEmpty && !isOldDummyOnly) return list;
       }
     } catch (_) {}
 
-    const defaultPrinter = PrinterConfigurationModel(
+    const bluetoothPrinter = PrinterConfigurationModel(
       id: 1,
+      printerName: "LS (PMN-1.5-EC2518)",
+      connectionType: PrinterConnectionType.bluetooth,
+      bluetoothMacAddress: "66:32:35:57:B0:8D",
+      paperSize: PrinterPaperSize.mm58,
+      characterColumns: 32,
+      isDefault: true,
+      autoCutReceipt: true,
+      openCashDrawer: false,
+      printQrCode: true,
+      printCopies: 1,
+      isActive: true,
+    );
+    const networkPrinter = PrinterConfigurationModel(
+      id: 2,
       printerName: "Counter Thermal 80mm",
       connectionType: PrinterConnectionType.network,
       ipAddress: "192.168.1.100",
       port: 9100,
       paperSize: PrinterPaperSize.mm80,
       characterColumns: 48,
-      isDefault: true,
+      isDefault: false,
       autoCutReceipt: true,
       openCashDrawer: true,
       printQrCode: true,
+      printCopies: 1,
+      isActive: true,
     );
-    final initialList = [defaultPrinter];
+    final initialList = [bluetoothPrinter, networkPrinter];
     await _saveLocalPrinters(initialList);
     return initialList;
   }

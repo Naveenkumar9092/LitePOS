@@ -89,53 +89,57 @@ class AppBrandLogo extends StatelessWidget {
       children: [
         iconWidget,
         const SizedBox(width: 10),
-        Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  "Pulse",
-                  style: GoogleFonts.dmSans(
-                    fontWeight: FontWeight.w900,
-                    fontSize: size * 0.44,
-                    letterSpacing: -0.5,
-                    color: isDark ? Colors.white : AppColors.textPrimary,
+        Flexible(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    "Pulse",
+                    style: GoogleFonts.dmSans(
+                      fontWeight: FontWeight.w900,
+                      fontSize: size * 0.44,
+                      letterSpacing: -0.5,
+                      color: isDark ? Colors.white : AppColors.textPrimary,
+                    ),
                   ),
-                ),
-                Text(
-                  "POS",
-                  style: GoogleFonts.dmSans(
-                    fontWeight: FontWeight.w900,
-                    fontSize: size * 0.44,
-                    letterSpacing: -0.5,
-                    color: const Color(0xFF0D9488),
+                  Text(
+                    "POS",
+                    style: GoogleFonts.dmSans(
+                      fontWeight: FontWeight.w900,
+                      fontSize: size * 0.44,
+                      letterSpacing: -0.5,
+                      color: const Color(0xFF0D9488),
+                    ),
                   ),
-                ),
-                Container(
-                  margin: const EdgeInsets.only(left: 3, top: 4),
-                  width: size * 0.12,
-                  height: size * 0.12,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFFFB300),
-                    shape: BoxShape.circle,
+                  Container(
+                    margin: const EdgeInsets.only(left: 3, top: 4),
+                    width: size * 0.12,
+                    height: size * 0.12,
+                    decoration: const BoxDecoration(
+                      color: Color(0xFFFFB300),
+                      shape: BoxShape.circle,
+                    ),
                   ),
-                ),
-              ],
-            ),
-            if (showSubtitle && (subtitle == null || subtitle!.isNotEmpty))
-              Text(
-                subtitle ?? "Smart POS & Retail Suite",
-                style: GoogleFonts.dmSans(
-                  fontSize: (size * 0.24).clamp(10.0, 13.0),
-                  fontWeight: FontWeight.w600,
-                  color: isDark ? Colors.white60 : AppColors.textSecondary,
-                  letterSpacing: 0.1,
-                ),
+                ],
               ),
-          ],
+              if (showSubtitle && (subtitle == null || subtitle!.isNotEmpty))
+                Text(
+                  subtitle ?? "Smart POS & Retail Suite",
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.dmSans(
+                    fontSize: (size * 0.24).clamp(10.0, 13.0),
+                    fontWeight: FontWeight.w600,
+                    color: isDark ? Colors.white60 : AppColors.textSecondary,
+                    letterSpacing: 0.1,
+                  ),
+                ),
+            ],
+          ),
         ),
       ],
     );

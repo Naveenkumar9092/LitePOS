@@ -4,6 +4,7 @@ import "package:flutter_riverpod/flutter_riverpod.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:billing_pos_app/features/authentication/presentation/auth_state.dart";
 import "package:billing_pos_app/features/authentication/models/user_model.dart";
+import "package:billing_pos_app/features/billing/models/billing_invoice_model.dart";
 import "package:billing_pos_app/features/hardware/models/discovered_printer_model.dart";
 import "package:billing_pos_app/features/hardware/models/printer_model.dart";
 import "package:billing_pos_app/features/hardware/presentation/hardware_settings_screen.dart";
@@ -52,6 +53,15 @@ class FakeHardwareNotifier extends StateNotifier<HardwareState> implements Hardw
     required String orderId,
     required String tokenNumber,
     bool isEstimate = false,
+  }) async => true;
+
+  @override
+  Future<bool> directPrintInvoice({
+    required BillingInvoiceModel invoice,
+    PrinterConfigurationModel? printer,
+    String? shopName,
+    String? cashierName,
+    String? upiId,
   }) async => true;
 
   @override
