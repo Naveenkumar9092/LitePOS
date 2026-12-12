@@ -5,15 +5,14 @@ using BillingPOS.Domain.Constants;
 using BillingPOS.Domain.Entities;
 using BillingPOS.Domain.Enums;
 using BillingPOS.Domain.Interfaces;
-using BillingPOS.Infrastructure.Configuration;
 using BillingPOS.Infrastructure.Persistence.SQLServer;
 using BillingPOS.Infrastructure.Repositories;
 using BillingPOS.Infrastructure.Services;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 using Moq;
 
 namespace BillingPOS.Tests.UnitTests.Application;
@@ -74,13 +73,16 @@ public class Phase4OnboardingTests : IDisposable
             null,
             _cache);
 
-        var jwtSvc = new JwtTokenService(Options.Create(new JwtSettings
-        {
-            SecretKey = "SuperSecretUnitTestKeyAtLeast32CharsLong!!",
-            Issuer = "ListPosTest",
-            Audience = "ListPosTest",
-            AccessTokenExpirationMinutes = 60
-        }), clock);
+        var jwtCfg = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["JwtSettings:Secret"] = "SuperSecretUnitTestKeyAtLeast32CharsLong!!",
+                ["JwtSettings:Issuer"] = "ListPosTest",
+                ["JwtSettings:Audience"] = "ListPosTest",
+                ["JwtSettings:AccessTokenExpirationMinutes"] = "60",
+            })
+            .Build();
+        var jwtSvc = new JwtTokenService(jwtCfg);
 
         var envMock = new Mock<IAppEnvironment>();
         envMock.SetupGet(e => e.IsDevelopment).Returns(true);

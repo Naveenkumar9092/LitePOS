@@ -5,7 +5,6 @@ using BillingPOS.Domain.Constants;
 using BillingPOS.Domain.Entities;
 using BillingPOS.Domain.Enums;
 using BillingPOS.Domain.Interfaces;
-using BillingPOS.Infrastructure.Configuration;
 using BillingPOS.Infrastructure.Persistence.SQLServer;
 using BillingPOS.Infrastructure.Repositories;
 using BillingPOS.Infrastructure.Services;
@@ -103,12 +102,15 @@ public class Phase8AuditRegressionTests : IDisposable
             null,
             _memCache);
 
-        var jwtSvc = new JwtTokenService(Options.Create(new JwtSettings
-        {
-            SecretKey = "SuperSecretUnitTestKeyAtLeast32CharsLong!!",
-            Issuer = "ListPosTest",
-            Audience = "ListPosTest"
-        }), clock);
+        var jwtCfg = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["JwtSettings:Secret"] = "SuperSecretUnitTestKeyAtLeast32CharsLong!!",
+                ["JwtSettings:Issuer"] = "ListPosTest",
+                ["JwtSettings:Audience"] = "ListPosTest",
+            })
+            .Build();
+        var jwtSvc = new JwtTokenService(jwtCfg);
 
         var prodEnv = new Mock<IAppEnvironment>();
         prodEnv.SetupGet(e => e.IsDevelopment).Returns(false);

@@ -9,13 +9,12 @@ using BillingPOS.Application.Interfaces;
 using BillingPOS.Domain.Constants;
 using BillingPOS.Domain.Entities;
 using BillingPOS.Domain.Enums;
-using BillingPOS.Infrastructure.Configuration;
 using BillingPOS.Infrastructure.Persistence.SQLServer;
 using FluentAssertions;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 
 namespace BillingPOS.Tests.IntegrationTests;
@@ -51,13 +50,18 @@ public class TenantIsolationMiddlewareTests : IClassFixture<WebApplicationFactor
     public async Task NonSAdmin_WithMissingTenantIdClaim_IsRejectedWith403()
     {
         using var scope = _factory.Services.CreateScope();
-        var jwtOptions = scope.ServiceProvider.GetRequiredService<IOptions<JwtSettings>>().Value;
-        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtOptions.SecretKey));
+        var config = scope.ServiceProvider.GetRequiredService<IConfiguration>();
+        var secret = Environment.GetEnvironmentVariable("JWT_SECRET")
+            ?? config["JwtSettings:Secret"]
+            ?? "SuperSecretKeyForLitePOSBillingAppProductionGrade1234567890!";
+        var issuer = config["JwtSettings:Issuer"] ?? "LitePOS.Api";
+        var audience = config["JwtSettings:Audience"] ?? "LitePOS.Client";
+        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secret));
 
         // Craft an Admin JWT missing both tenantId and companyId claims
         var token = new JwtSecurityToken(
-            issuer: jwtOptions.Issuer,
-            audience: jwtOptions.Audience,
+            issuer: issuer,
+            audience: audience,
             claims: new[]
             {
                 new Claim(JwtRegisteredClaimNames.Sub, "99"),
