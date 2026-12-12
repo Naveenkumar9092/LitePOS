@@ -62,6 +62,7 @@ public class BillingPOSDbContext : DbContext, IBillingPOSDbContext
     public DbSet<SaaSPaymentTransaction> SaaSPaymentTransactions => Set<SaaSPaymentTransaction>();
     public DbSet<SaasWebhookEvent> SaasWebhookEvents => Set<SaasWebhookEvent>();
     public DbSet<SupportAccessGrant> SupportAccessGrants => Set<SupportAccessGrant>();
+    public DbSet<PlatformCommunicationConfig> PlatformCommunicationConfigs => Set<PlatformCommunicationConfig>();
 
     public string ProviderName => Database.ProviderName ?? "Unknown";
 

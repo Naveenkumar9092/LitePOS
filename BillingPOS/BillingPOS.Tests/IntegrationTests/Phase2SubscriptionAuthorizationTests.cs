@@ -127,4 +127,22 @@ public class Phase2SubscriptionAuthorizationTests : IClassFixture<WebApplication
             MobileNumber: "9999999999"));
         writeResp.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
+
+    [Fact]
+    public async Task SAdminCommunicationSetup_IsStrictlyRestrictedToSAdmin()
+    {
+        var client = _factory.CreateClient();
+        var adminJwt = GenerateJwt(2, "admin", RoleConstants.Admin, companyId: 1, shopId: 1);
+        var cashierJwt = GenerateJwt(10, "cashier1", RoleConstants.Cashier, companyId: 1, shopId: 1);
+        var sadminJwt = GenerateJwt(1, "sadmin", RoleConstants.SAdmin, companyId: null, shopId: null);
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminJwt);
+        (await client.GetAsync("/api/v1/sadmin/saas/communication-config")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", cashierJwt);
+        (await client.GetAsync("/api/v1/sadmin/saas/communication-config")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", sadminJwt);
+        (await client.GetAsync("/api/v1/sadmin/saas/communication-config")).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
 }

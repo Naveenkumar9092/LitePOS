@@ -133,6 +133,8 @@ class ApiEndpoints {
   static const String saasPaymentsHistory = "/saas-payments/history";
   static const String saasPaymentsAdminTransactions = "/saas-payments/admin/transactions";
   static const String sadminSaasOverview = "/sadmin/saas/overview";
+  static const String sadminCommunicationConfig = "/sadmin/saas/communication-config";
+  static const String sadminCommunicationConfigTest = "/sadmin/saas/communication-config/test";
   static const String sadminSupportGrants = "/support-access";
 }
 

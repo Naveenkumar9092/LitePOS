@@ -70,3 +70,38 @@ public class SupportAccessGrantConfiguration : IEntityTypeConfiguration<SupportA
             .OnDelete(DeleteBehavior.Restrict);
     }
 }
+
+public class PlatformCommunicationConfigConfiguration : IEntityTypeConfiguration<PlatformCommunicationConfig>
+{
+    public void Configure(EntityTypeBuilder<PlatformCommunicationConfig> builder)
+    {
+        builder.ToTable("PlatformCommunicationConfigs");
+        builder.HasKey(x => x.Id);
+
+        builder.Property(x => x.SmtpHost).HasMaxLength(200);
+        builder.Property(x => x.SmtpUsername).HasMaxLength(200);
+        builder.Property(x => x.SmtpPassword).HasMaxLength(500);
+        builder.Property(x => x.SmtpFromEmail).HasMaxLength(200);
+        builder.Property(x => x.SmtpFromName).HasMaxLength(120);
+
+        builder.Property(x => x.SmsProvider).IsRequired().HasMaxLength(50).HasDefaultValue("GenericHttp");
+        builder.Property(x => x.SmsApiUrl).HasMaxLength(500);
+        builder.Property(x => x.SmsApiKey).HasMaxLength(500);
+        builder.Property(x => x.SmsAuthToken).HasMaxLength(500);
+        builder.Property(x => x.SmsSenderId).HasMaxLength(50);
+        builder.Property(x => x.SmsTemplateId).HasMaxLength(100);
+
+        builder.Property(x => x.WhatsAppProvider).IsRequired().HasMaxLength(50).HasDefaultValue("MetaCloud");
+        builder.Property(x => x.WhatsAppApiUrl).HasMaxLength(500);
+        builder.Property(x => x.WhatsAppAccessToken).HasMaxLength(1000);
+        builder.Property(x => x.WhatsAppPhoneNumberId).HasMaxLength(100);
+        builder.Property(x => x.WhatsAppOtpTemplateName).HasMaxLength(120);
+
+        builder.Property(x => x.OtpPrimaryChannel).IsRequired().HasMaxLength(30).HasDefaultValue("Email");
+        builder.Property(x => x.OtpSubjectTemplate).IsRequired().HasMaxLength(200).HasDefaultValue("Your ListPos Verification Code");
+
+        builder.Property(x => x.RazorpayKeyId).HasMaxLength(120);
+        builder.Property(x => x.RazorpayKeySecret).HasMaxLength(500);
+        builder.Property(x => x.RazorpayWebhookSecret).HasMaxLength(500);
+    }
+}

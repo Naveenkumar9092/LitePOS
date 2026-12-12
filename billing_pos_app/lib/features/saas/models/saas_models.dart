@@ -421,6 +421,165 @@ class SupportAccessGrantModel {
   }
 }
 
+class PlatformCommunicationConfigModel {
+  final bool emailEnabled;
+  final String? smtpHost;
+  final int smtpPort;
+  final bool smtpUseSsl;
+  final String? smtpUsername;
+  final bool hasSmtpPassword;
+  final String? smtpPasswordMasked;
+  final String? smtpFromEmail;
+  final String? smtpFromName;
+
+  final bool smsEnabled;
+  final String smsProvider;
+  final String? smsApiUrl;
+  final bool hasSmsApiKey;
+  final String? smsApiKeyMasked;
+  final bool hasSmsAuthToken;
+  final String? smsAuthTokenMasked;
+  final String? smsSenderId;
+  final String? smsTemplateId;
+
+  final bool whatsAppEnabled;
+  final String whatsAppProvider;
+  final String? whatsAppApiUrl;
+  final bool hasWhatsAppAccessToken;
+  final String? whatsAppAccessTokenMasked;
+  final String? whatsAppPhoneNumberId;
+  final String? whatsAppOtpTemplateName;
+
+  final String otpPrimaryChannel;
+  final bool otpFallbackToEmail;
+  final int otpLength;
+  final int otpExpiryMinutes;
+  final int otpMaxAttempts;
+  final String otpSubjectTemplate;
+
+  final bool razorpayEnabled;
+  final String? razorpayKeyId;
+  final bool hasRazorpayKeySecret;
+  final String? razorpayKeySecretMasked;
+  final bool hasRazorpayWebhookSecret;
+  final String? razorpayWebhookSecretMasked;
+
+  final DateTime? updatedAtUtc;
+  final String? updatedBy;
+
+  const PlatformCommunicationConfigModel({
+    required this.emailEnabled,
+    this.smtpHost,
+    required this.smtpPort,
+    required this.smtpUseSsl,
+    this.smtpUsername,
+    required this.hasSmtpPassword,
+    this.smtpPasswordMasked,
+    this.smtpFromEmail,
+    this.smtpFromName,
+    required this.smsEnabled,
+    required this.smsProvider,
+    this.smsApiUrl,
+    required this.hasSmsApiKey,
+    this.smsApiKeyMasked,
+    required this.hasSmsAuthToken,
+    this.smsAuthTokenMasked,
+    this.smsSenderId,
+    this.smsTemplateId,
+    required this.whatsAppEnabled,
+    required this.whatsAppProvider,
+    this.whatsAppApiUrl,
+    required this.hasWhatsAppAccessToken,
+    this.whatsAppAccessTokenMasked,
+    this.whatsAppPhoneNumberId,
+    this.whatsAppOtpTemplateName,
+    required this.otpPrimaryChannel,
+    required this.otpFallbackToEmail,
+    required this.otpLength,
+    required this.otpExpiryMinutes,
+    required this.otpMaxAttempts,
+    required this.otpSubjectTemplate,
+    required this.razorpayEnabled,
+    this.razorpayKeyId,
+    required this.hasRazorpayKeySecret,
+    this.razorpayKeySecretMasked,
+    required this.hasRazorpayWebhookSecret,
+    this.razorpayWebhookSecretMasked,
+    this.updatedAtUtc,
+    this.updatedBy,
+  });
+
+  factory PlatformCommunicationConfigModel.defaults() {
+    return const PlatformCommunicationConfigModel(
+      emailEnabled: false,
+      smtpPort: 587,
+      smtpUseSsl: true,
+      hasSmtpPassword: false,
+      smtpFromName: "ListPos",
+      smsEnabled: false,
+      smsProvider: "GenericHttp",
+      hasSmsApiKey: false,
+      hasSmsAuthToken: false,
+      whatsAppEnabled: false,
+      whatsAppProvider: "MetaCloud",
+      hasWhatsAppAccessToken: false,
+      otpPrimaryChannel: "Email",
+      otpFallbackToEmail: true,
+      otpLength: 6,
+      otpExpiryMinutes: 10,
+      otpMaxAttempts: 5,
+      otpSubjectTemplate: "Your ListPos Verification Code",
+      razorpayEnabled: false,
+      hasRazorpayKeySecret: false,
+      hasRazorpayWebhookSecret: false,
+    );
+  }
+
+  factory PlatformCommunicationConfigModel.fromJson(Map<String, dynamic> json) {
+    return PlatformCommunicationConfigModel(
+      emailEnabled: json["emailEnabled"] as bool? ?? false,
+      smtpHost: json["smtpHost"]?.toString(),
+      smtpPort: (json["smtpPort"] as num?)?.toInt() ?? 587,
+      smtpUseSsl: json["smtpUseSsl"] as bool? ?? true,
+      smtpUsername: json["smtpUsername"]?.toString(),
+      hasSmtpPassword: json["hasSmtpPassword"] as bool? ?? false,
+      smtpPasswordMasked: json["smtpPasswordMasked"]?.toString(),
+      smtpFromEmail: json["smtpFromEmail"]?.toString(),
+      smtpFromName: json["smtpFromName"]?.toString() ?? "ListPos",
+      smsEnabled: json["smsEnabled"] as bool? ?? false,
+      smsProvider: json["smsProvider"]?.toString() ?? "GenericHttp",
+      smsApiUrl: json["smsApiUrl"]?.toString(),
+      hasSmsApiKey: json["hasSmsApiKey"] as bool? ?? false,
+      smsApiKeyMasked: json["smsApiKeyMasked"]?.toString(),
+      hasSmsAuthToken: json["hasSmsAuthToken"] as bool? ?? false,
+      smsAuthTokenMasked: json["smsAuthTokenMasked"]?.toString(),
+      smsSenderId: json["smsSenderId"]?.toString(),
+      smsTemplateId: json["smsTemplateId"]?.toString(),
+      whatsAppEnabled: json["whatsAppEnabled"] as bool? ?? false,
+      whatsAppProvider: json["whatsAppProvider"]?.toString() ?? "MetaCloud",
+      whatsAppApiUrl: json["whatsAppApiUrl"]?.toString(),
+      hasWhatsAppAccessToken: json["hasWhatsAppAccessToken"] as bool? ?? false,
+      whatsAppAccessTokenMasked: json["whatsAppAccessTokenMasked"]?.toString(),
+      whatsAppPhoneNumberId: json["whatsAppPhoneNumberId"]?.toString(),
+      whatsAppOtpTemplateName: json["whatsAppOtpTemplateName"]?.toString(),
+      otpPrimaryChannel: json["otpPrimaryChannel"]?.toString() ?? "Email",
+      otpFallbackToEmail: json["otpFallbackToEmail"] as bool? ?? true,
+      otpLength: (json["otpLength"] as num?)?.toInt() ?? 6,
+      otpExpiryMinutes: (json["otpExpiryMinutes"] as num?)?.toInt() ?? 10,
+      otpMaxAttempts: (json["otpMaxAttempts"] as num?)?.toInt() ?? 5,
+      otpSubjectTemplate: json["otpSubjectTemplate"]?.toString() ?? "Your ListPos Verification Code",
+      razorpayEnabled: json["razorpayEnabled"] as bool? ?? false,
+      razorpayKeyId: json["razorpayKeyId"]?.toString(),
+      hasRazorpayKeySecret: json["hasRazorpayKeySecret"] as bool? ?? false,
+      razorpayKeySecretMasked: json["razorpayKeySecretMasked"]?.toString(),
+      hasRazorpayWebhookSecret: json["hasRazorpayWebhookSecret"] as bool? ?? false,
+      razorpayWebhookSecretMasked: json["razorpayWebhookSecretMasked"]?.toString(),
+      updatedAtUtc: DateTime.tryParse(json["updatedAtUtc"]?.toString() ?? ""),
+      updatedBy: json["updatedBy"]?.toString(),
+    );
+  }
+}
+
 int _parseEnumInt(dynamic raw, int fallback) {
   if (raw is num) return raw.toInt();
   if (raw is String) {

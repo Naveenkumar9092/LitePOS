@@ -13,10 +13,14 @@ namespace BillingPOS.Api.Controllers;
 public class SAdminSaasController : BaseApiController
 {
     private readonly ISAdminSaasService _sadminSaasService;
+    private readonly IPlatformConfigService _platformConfigService;
 
-    public SAdminSaasController(ISAdminSaasService sadminSaasService)
+    public SAdminSaasController(
+        ISAdminSaasService sadminSaasService,
+        IPlatformConfigService platformConfigService)
     {
         _sadminSaasService = sadminSaasService;
+        _platformConfigService = platformConfigService;
     }
 
     [HttpGet("overview")]
@@ -33,6 +37,32 @@ public class SAdminSaasController : BaseApiController
     public async Task<IActionResult> ArchiveTenant(long companyId, [FromQuery] string reason = "Tenant retention offboarding", CancellationToken cancellationToken = default)
     {
         var res = await _sadminSaasService.ArchiveTenantWithRetentionAsync(companyId, reason, cancellationToken);
+        return res.Success ? Ok(res) : BadRequest(res);
+    }
+
+    [HttpGet("communication-config")]
+    [ProducesResponseType(typeof(ApiResponse<PlatformCommunicationConfigDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetCommunicationConfig(CancellationToken cancellationToken = default)
+    {
+        var res = await _platformConfigService.GetCommunicationConfigAsync(cancellationToken);
+        return res.Success ? Ok(res) : BadRequest(res);
+    }
+
+    [HttpPut("communication-config")]
+    [ProducesResponseType(typeof(ApiResponse<PlatformCommunicationConfigDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> UpdateCommunicationConfig([FromBody] UpdatePlatformCommunicationConfigDto dto, CancellationToken cancellationToken = default)
+    {
+        var res = await _platformConfigService.UpdateCommunicationConfigAsync(dto, cancellationToken);
+        return res.Success ? Ok(res) : BadRequest(res);
+    }
+
+    [HttpPost("communication-config/test")]
+    [ProducesResponseType(typeof(ApiResponse<TestPlatformCommunicationResultDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> TestCommunicationConfig([FromBody] TestPlatformCommunicationDto dto, CancellationToken cancellationToken = default)
+    {
+        var res = await _platformConfigService.SendTestCommunicationAsync(dto, cancellationToken);
         return res.Success ? Ok(res) : BadRequest(res);
     }
 }

@@ -269,4 +269,47 @@ class SaasRepository {
     final res = await _dio.post<dynamic>("${ApiEndpoints.sadminSupportGrants}/$grantId/revoke");
     if (!res.success) throw Exception(res.message);
   }
+
+  Future<PlatformCommunicationConfigModel> getCommunicationConfig() async {
+    final res = await _dio.get<PlatformCommunicationConfigModel>(
+      ApiEndpoints.sadminCommunicationConfig,
+      fromJson: (json) => PlatformCommunicationConfigModel.fromJson(json as Map<String, dynamic>),
+    );
+    if (!res.success || res.data == null) {
+      throw Exception(res.message.isNotEmpty ? res.message : "Failed to load platform setup.");
+    }
+    return res.data!;
+  }
+
+  Future<PlatformCommunicationConfigModel> updateCommunicationConfig(Map<String, dynamic> payload) async {
+    final res = await _dio.put<PlatformCommunicationConfigModel>(
+      ApiEndpoints.sadminCommunicationConfig,
+      data: payload,
+      fromJson: (json) => PlatformCommunicationConfigModel.fromJson(json as Map<String, dynamic>),
+    );
+    if (!res.success || res.data == null) {
+      throw Exception(res.message.isNotEmpty ? res.message : "Failed to save platform setup.");
+    }
+    return res.data!;
+  }
+
+  Future<String> testCommunicationChannel({
+    required String channel,
+    required String recipient,
+    String? message,
+  }) async {
+    final res = await _dio.post<Map<String, dynamic>>(
+      ApiEndpoints.sadminCommunicationConfigTest,
+      data: {
+        "channel": channel,
+        "recipient": recipient,
+        "message": message,
+      },
+      fromJson: (json) => json as Map<String, dynamic>,
+    );
+    if (!res.success) {
+      throw Exception(res.message.isNotEmpty ? res.message : "Test delivery failed.");
+    }
+    return res.data?["message"]?.toString() ?? res.message;
+  }
 }

@@ -36,6 +36,7 @@ public static class DependencyInjection
         services.AddScoped<ISaasPaymentService, SaasPaymentService>();
         services.AddScoped<ITenantOnboardingService, TenantOnboardingService>();
         services.AddScoped<ISAdminSaasService, SAdminSaasService>();
+        services.AddScoped<IPlatformConfigService, PlatformConfigService>();
 
         return services;
     }

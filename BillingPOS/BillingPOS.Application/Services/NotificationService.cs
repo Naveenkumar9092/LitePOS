@@ -29,6 +29,7 @@ public class NotificationService : INotificationService
     private readonly IValidator<UpdateShopPreferenceDto> _updatePreferenceValidator;
     private readonly ILogger<NotificationService> _logger;
     private readonly IHealthCheckService? _healthCheckService;
+    private readonly IPlatformConfigService? _platformConfigService;
 
     private bool IsSAdmin => string.Equals(_currentUserService?.Role, "SAdmin", StringComparison.OrdinalIgnoreCase);
 
@@ -51,7 +52,8 @@ public class NotificationService : INotificationService
         IValidator<UpdateShopPreferenceDto> updatePreferenceValidator,
         ILogger<NotificationService> logger,
         ICurrentUserService? currentUserService = null,
-        IHealthCheckService? healthCheckService = null)
+        IHealthCheckService? healthCheckService = null,
+        IPlatformConfigService? platformConfigService = null)
     {
         _auditLogRepository = auditLogRepository;
         _preferenceRepository = preferenceRepository;
@@ -68,6 +70,7 @@ public class NotificationService : INotificationService
         _logger = logger;
         _currentUserService = currentUserService;
         _healthCheckService = healthCheckService;
+        _platformConfigService = platformConfigService;
     }
 
     public async Task<NotificationResultDto> SendInvoiceEmailAsync(SendInvoiceNotificationDto dto, CancellationToken cancellationToken = default)
@@ -102,13 +105,20 @@ public class NotificationService : INotificationService
         var body = ComposeEmailInvoiceHtml(company, invoice);
         var now = _dateTimeService.UtcNow;
 
-        var smtpHost = Environment.GetEnvironmentVariable("SMTP_HOST");
-        var smtpFrom = Environment.GetEnvironmentVariable("SMTP_FROM");
-        var smtpPort = int.TryParse(Environment.GetEnvironmentVariable("SMTP_PORT"), out var p) ? p : 587;
-        var smtpUser = Environment.GetEnvironmentVariable("SMTP_USER");
-        var smtpPass = Environment.GetEnvironmentVariable("SMTP_PASS");
+        var resolvedComm = _platformConfigService != null
+            ? await _platformConfigService.ResolveEffectiveSettingsAsync(cancellationToken)
+            : null;
+        var smtpHost = resolvedComm?.SmtpHost ?? Environment.GetEnvironmentVariable("SMTP_HOST");
+        var smtpFrom = resolvedComm?.SmtpFromEmail ?? Environment.GetEnvironmentVariable("SMTP_FROM");
+        var smtpPort = resolvedComm?.SmtpPort > 0
+            ? resolvedComm.SmtpPort
+            : (int.TryParse(Environment.GetEnvironmentVariable("SMTP_PORT"), out var p) ? p : 587);
+        var smtpUseSsl = resolvedComm?.SmtpUseSsl ?? true;
+        var smtpUser = resolvedComm?.SmtpUsername ?? Environment.GetEnvironmentVariable("SMTP_USER");
+        var smtpPass = resolvedComm?.SmtpPassword ?? Environment.GetEnvironmentVariable("SMTP_PASS");
+        var emailAllowed = resolvedComm == null || resolvedComm.EmailConfigured;
 
-        if (string.IsNullOrWhiteSpace(smtpHost) || string.IsNullOrWhiteSpace(smtpFrom))
+        if (!emailAllowed || string.IsNullOrWhiteSpace(smtpHost) || string.IsNullOrWhiteSpace(smtpFrom))
         {
             var notConfiguredLog = new NotificationAuditLog
             {
@@ -140,7 +150,7 @@ public class NotificationService : INotificationService
 
         using var client = new SmtpClient(smtpHost, smtpPort)
         {
-            EnableSsl = true,
+            EnableSsl = smtpUseSsl,
             Credentials = !string.IsNullOrWhiteSpace(smtpUser)
                 ? new NetworkCredential(smtpUser, smtpPass)
                 : CredentialCache.DefaultNetworkCredentials
@@ -214,10 +224,14 @@ public class NotificationService : INotificationService
 
         var messageBody = ComposeWhatsAppInvoiceMessage(company, invoice);
         var now = _dateTimeService.UtcNow;
-        var waApiUrl = Environment.GetEnvironmentVariable("WHATSAPP_API_URL");
-        var waToken = Environment.GetEnvironmentVariable("WHATSAPP_ACCESS_TOKEN");
+        var resolvedWa = _platformConfigService != null
+            ? await _platformConfigService.ResolveEffectiveSettingsAsync(cancellationToken)
+            : null;
+        var waApiUrl = resolvedWa?.WhatsAppApiUrl ?? Environment.GetEnvironmentVariable("WHATSAPP_API_URL");
+        var waToken = resolvedWa?.WhatsAppAccessToken ?? Environment.GetEnvironmentVariable("WHATSAPP_ACCESS_TOKEN");
+        var waAllowed = resolvedWa == null || resolvedWa.WhatsAppConfigured;
 
-        if (string.IsNullOrWhiteSpace(waApiUrl) || string.IsNullOrWhiteSpace(waToken))
+        if (!waAllowed || string.IsNullOrWhiteSpace(waApiUrl) || string.IsNullOrWhiteSpace(waToken))
         {
             var notConfiguredLog = new NotificationAuditLog
             {

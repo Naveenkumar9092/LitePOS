@@ -76,17 +76,34 @@ public class SandboxSaasPaymentGateway : ISaasPaymentGateway
 public class RazorpaySaasPaymentGateway : ISaasPaymentGateway
 {
     private readonly IConfiguration _configuration;
+    private readonly IPlatformConfigService? _platformConfigService;
 
-    public RazorpaySaasPaymentGateway(IConfiguration configuration)
+    public RazorpaySaasPaymentGateway(IConfiguration configuration, IPlatformConfigService? platformConfigService = null)
     {
         _configuration = configuration;
+        _platformConfigService = platformConfigService;
     }
 
     public SaasGatewayProvider Provider => SaasGatewayProvider.Razorpay;
 
-    private string? KeyId => _configuration["SaasGateway:Razorpay:KeyId"] ?? Environment.GetEnvironmentVariable("SAAS_RAZORPAY_KEY_ID");
-    private string? KeySecret => _configuration["SaasGateway:Razorpay:KeySecret"] ?? Environment.GetEnvironmentVariable("SAAS_RAZORPAY_KEY_SECRET");
-    private string? WebhookSecret => _configuration["SaasGateway:Razorpay:WebhookSecret"] ?? Environment.GetEnvironmentVariable("SAAS_RAZORPAY_WEBHOOK_SECRET");
+    private (string? keyId, string? keySecret, string? webhookSecret) ResolveKeysSync()
+    {
+        var dbSettings = _platformConfigService?.ResolveEffectiveSettingsAsync().GetAwaiter().GetResult();
+        var keyId = !string.IsNullOrWhiteSpace(dbSettings?.RazorpayKeyId)
+            ? dbSettings.RazorpayKeyId
+            : (_configuration["SaasGateway:Razorpay:KeyId"] ?? Environment.GetEnvironmentVariable("SAAS_RAZORPAY_KEY_ID"));
+        var keySecret = !string.IsNullOrWhiteSpace(dbSettings?.RazorpayKeySecret)
+            ? dbSettings.RazorpayKeySecret
+            : (_configuration["SaasGateway:Razorpay:KeySecret"] ?? Environment.GetEnvironmentVariable("SAAS_RAZORPAY_KEY_SECRET"));
+        var webhookSecret = !string.IsNullOrWhiteSpace(dbSettings?.RazorpayWebhookSecret)
+            ? dbSettings.RazorpayWebhookSecret
+            : (_configuration["SaasGateway:Razorpay:WebhookSecret"] ?? Environment.GetEnvironmentVariable("SAAS_RAZORPAY_WEBHOOK_SECRET"));
+        return (keyId, keySecret, webhookSecret);
+    }
+
+    private string? KeyId => ResolveKeysSync().keyId;
+    private string? KeySecret => ResolveKeysSync().keySecret;
+    private string? WebhookSecret => ResolveKeysSync().webhookSecret;
 
     public async Task<GatewayOrderResult> CreateOrderAsync(decimal amount, string currency, string receiptRef, CancellationToken cancellationToken = default)
     {

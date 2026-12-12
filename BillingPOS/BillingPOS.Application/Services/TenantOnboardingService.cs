@@ -38,6 +38,7 @@ public class TenantOnboardingService : ITenantOnboardingService
     private readonly ISAdminMonitoringService? _monitoringService;
     private readonly IDistributedCache? _distributedCache;
     private readonly IAppEnvironment? _appEnvironment;
+    private readonly IPlatformConfigService? _platformConfigService;
 
     public TenantOnboardingService(
         IRepository<Company> companyRepository,
@@ -61,7 +62,8 @@ public class TenantOnboardingService : ITenantOnboardingService
         ILogger<TenantOnboardingService> logger,
         ISAdminMonitoringService? monitoringService = null,
         IDistributedCache? distributedCache = null,
-        IAppEnvironment? appEnvironment = null)
+        IAppEnvironment? appEnvironment = null,
+        IPlatformConfigService? platformConfigService = null)
     {
         _companyRepository = companyRepository;
         _shopRepository = shopRepository;
@@ -85,11 +87,12 @@ public class TenantOnboardingService : ITenantOnboardingService
         _monitoringService = monitoringService;
         _distributedCache = distributedCache;
         _appEnvironment = appEnvironment;
+        _platformConfigService = platformConfigService;
     }
 
     private static string OtpCacheKey(string normalizedEmail) => $"reg_otp_{normalizedEmail}";
 
-    private async Task StoreOtpAsync(string email, string otp, CancellationToken cancellationToken)
+    private async Task StoreOtpAsync(string email, string otp, TimeSpan ttl, CancellationToken cancellationToken)
     {
         var key = OtpCacheKey(email);
         if (_distributedCache != null)
@@ -97,11 +100,11 @@ public class TenantOnboardingService : ITenantOnboardingService
             await _distributedCache.SetStringAsync(
                 key,
                 otp,
-                new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(10) },
+                new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = ttl },
                 cancellationToken);
             return;
         }
-        _cache.Set(key, otp, TimeSpan.FromMinutes(10));
+        _cache.Set(key, otp, ttl);
     }
 
     private async Task<string?> ReadOtpAsync(string email, CancellationToken cancellationToken)
@@ -146,22 +149,60 @@ public class TenantOnboardingService : ITenantOnboardingService
             return ApiResponse<SendRegistrationOtpResultDto>.Fail("An organization with this email is already registered.");
         }
 
-        var otp = RandomNumberGenerator.GetInt32(100000, 999999).ToString();
-        await StoreOtpAsync(email, otp, cancellationToken);
+        var effectiveSettings = _platformConfigService != null
+            ? await _platformConfigService.ResolveEffectiveSettingsAsync(cancellationToken)
+            : null;
+        var otpLen = effectiveSettings?.OtpLength is 4 or 6 or 8 ? effectiveSettings.OtpLength : 6;
+        var minOtp = (int)Math.Pow(10, otpLen - 1);
+        var maxOtp = (int)Math.Pow(10, otpLen) - 1;
+        var otp = RandomNumberGenerator.GetInt32(minOtp, maxOtp).ToString();
+        var expiryMinutes = effectiveSettings?.OtpExpiryMinutes > 0 ? effectiveSettings.OtpExpiryMinutes : 10;
+        await StoreOtpAsync(email, otp, TimeSpan.FromMinutes(expiryMinutes), cancellationToken);
 
-        var hasSmtp = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("SMTP_HOST"));
-        var exposeSandboxPreview = !hasSmtp && (_appEnvironment?.IsDevelopment == true);
-        _logger.LogInformation("Generated registration verification OTP for {Email} (SMTP configured: {HasSmtp}, IsDevelopment: {IsDev}).",
-            email, hasSmtp, _appEnvironment?.IsDevelopment ?? false);
+        var deliveredViaProvider = false;
+        string deliveryMode;
+        string message;
+
+        if (_platformConfigService != null && effectiveSettings != null &&
+            (effectiveSettings.EmailConfigured || effectiveSettings.SmsConfigured || effectiveSettings.WhatsAppConfigured))
+        {
+            var dispatch = await _platformConfigService.SendOtpMessageAsync(
+                email,
+                dto.MobileNumber.Trim(),
+                otp,
+                expiryMinutes,
+                cancellationToken: cancellationToken);
+            deliveredViaProvider = dispatch.Success;
+            deliveryMode = dispatch.Success ? (dispatch.Data?.Channel ?? "Email") : "Failed";
+            message = dispatch.Success
+                ? $"Verification code sent via {deliveryMode} (valid for {expiryMinutes} minutes)."
+                : $"Could not deliver verification OTP: {dispatch.Message}";
+            if (!dispatch.Success && !(_appEnvironment?.IsDevelopment == true))
+            {
+                return ApiResponse<SendRegistrationOtpResultDto>.Fail(message);
+            }
+        }
+        else
+        {
+            var hasEnvSmtp = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("SMTP_HOST"));
+            deliveredViaProvider = hasEnvSmtp;
+            deliveryMode = hasEnvSmtp ? "Email" : "Sandbox";
+            var exposeDev = !hasEnvSmtp && (_appEnvironment?.IsDevelopment == true);
+            message = hasEnvSmtp
+                ? $"Verification code sent to {email}."
+                : (exposeDev
+                    ? $"Verification code generated (development sandbox valid for {expiryMinutes} minutes)."
+                    : "Email/SMS/WhatsApp OTP delivery is not configured yet. Please configure messaging in SAdmin setup.");
+        }
+
+        var exposeSandboxPreview = !deliveredViaProvider && (_appEnvironment?.IsDevelopment == true);
+        _logger.LogInformation("Generated registration verification OTP for {Email} (Delivered: {Delivered}, Channel: {Mode}, IsDevelopment: {IsDev}).",
+            email, deliveredViaProvider, deliveryMode, _appEnvironment?.IsDevelopment ?? false);
 
         return ApiResponse<SendRegistrationOtpResultDto>.Ok(new SendRegistrationOtpResultDto(
             Sent: true,
-            DeliveryMode: hasSmtp ? "Email" : "Sandbox",
-            Message: hasSmtp
-                ? $"Verification code sent to {email}."
-                : (exposeSandboxPreview
-                    ? "Verification code generated (development sandbox valid for 10 minutes)."
-                    : "Email/OTP delivery service is not configured. Contact platform administrator."),
+            DeliveryMode: deliveryMode,
+            Message: message,
             SandboxOtpPreview: exposeSandboxPreview ? otp : null));
     }
 

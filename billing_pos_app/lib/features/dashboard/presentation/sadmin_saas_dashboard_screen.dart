@@ -4,6 +4,7 @@ import "../../../core/theme/app_colors.dart";
 import "../../../shared/widgets/app_toast.dart";
 import "../../saas/data/saas_repository.dart";
 import "../../saas/models/saas_models.dart";
+import "widgets/sadmin_communication_setup_panel.dart";
 
 class SAdminSaasDashboardScreen extends ConsumerStatefulWidget {
   const SAdminSaasDashboardScreen({super.key});
@@ -30,7 +31,7 @@ class _SAdminSaasDashboardScreenState extends ConsumerState<SAdminSaasDashboardS
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 4, vsync: this);
+    _tabController = TabController(length: 5, vsync: this);
     _loadAll();
   }
 
@@ -123,23 +124,37 @@ class _SAdminSaasDashboardScreenState extends ConsumerState<SAdminSaasDashboardS
               Tab(text: "Plans"),
               Tab(text: "SaaS Revenue"),
               Tab(text: "Audited Support"),
+              Tab(text: "OTP & Messaging Setup"),
             ],
           ),
           const SizedBox(height: 12),
           Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : _error != null
-                    ? Center(child: Text(_error!, style: const TextStyle(color: AppColors.error)))
-                    : TabBarView(
-                        controller: _tabController,
-                        children: [
-                          _buildTenantsTab(),
-                          _buildPlansTab(),
-                          _buildPaymentsTab(),
-                          _buildSupportTab(),
-                        ],
-                      ),
+            child: TabBarView(
+              controller: _tabController,
+              children: [
+                _loading
+                    ? const Center(child: CircularProgressIndicator())
+                    : _error != null
+                        ? Center(child: Text(_error!, style: const TextStyle(color: AppColors.error)))
+                        : _buildTenantsTab(),
+                _loading
+                    ? const Center(child: CircularProgressIndicator())
+                    : _error != null
+                        ? Center(child: Text(_error!, style: const TextStyle(color: AppColors.error)))
+                        : _buildPlansTab(),
+                _loading
+                    ? const Center(child: CircularProgressIndicator())
+                    : _error != null
+                        ? Center(child: Text(_error!, style: const TextStyle(color: AppColors.error)))
+                        : _buildPaymentsTab(),
+                _loading
+                    ? const Center(child: CircularProgressIndicator())
+                    : _error != null
+                        ? Center(child: Text(_error!, style: const TextStyle(color: AppColors.error)))
+                        : _buildSupportTab(),
+                const SAdminCommunicationSetupPanel(),
+              ],
+            ),
           ),
         ],
       ),
