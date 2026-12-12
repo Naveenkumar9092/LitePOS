@@ -9,6 +9,8 @@ namespace BillingPOS.Infrastructure.Persistence;
 
 public static class DatabaseSeeder
 {
+    private static readonly SemaphoreSlim SchemaInitLock = new(1, 1);
+
     /// <summary>
     /// Idempotently ensures the App -> Company -> Branch (Shop) schema columns and 1:N index
     /// exist on pre-existing PostgreSQL databases without dropping or losing any data.
@@ -18,6 +20,10 @@ public static class DatabaseSeeder
         CancellationToken cancellationToken = default)
     {
         if (!context.Database.IsNpgsql()) return;
+
+        await SchemaInitLock.WaitAsync(cancellationToken);
+        try
+        {
 
         const string sql = """
             CREATE TABLE IF NOT EXISTS "Applications" (
@@ -316,6 +322,11 @@ public static class DatabaseSeeder
             """;
 
         await context.Database.ExecuteSqlRawAsync(sql, cancellationToken);
+        }
+        finally
+        {
+            SchemaInitLock.Release();
+        }
     }
 
     public static async Task SeedAsync(
