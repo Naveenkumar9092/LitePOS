@@ -4,6 +4,7 @@ namespace BillingPOS.Domain.Entities;
 
 public class NotificationAuditLog : BaseEntity
 {
+    public long CompanyId { get; set; } = 1;
     public long InvoiceId { get; set; }
     public string InvoiceNumber { get; set; } = string.Empty;
     public NotificationChannel Channel { get; set; }

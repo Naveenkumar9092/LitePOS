@@ -2,6 +2,8 @@ namespace BillingPOS.Domain.Entities;
 
 public class SyncAuditLog : BaseEntity<long>
 {
+    public long? CompanyId { get; set; }
+    public long? ShopId { get; set; }
     public string DeviceId { get; set; } = string.Empty;
     public string SyncType { get; set; } = "Full"; // Push, Pull, Full
     public string Status { get; set; } = "Success"; // Success, Failed, Partial

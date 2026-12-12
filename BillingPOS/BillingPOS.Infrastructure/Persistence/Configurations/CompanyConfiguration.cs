@@ -43,6 +43,18 @@ public class CompanyConfiguration : IEntityTypeConfiguration<Company>
         builder.Property(c => c.LogoStorageKey)
             .HasMaxLength(255);
 
+        builder.Property(c => c.TenantCode)
+            .HasMaxLength(32);
+
+        builder.Property(c => c.TenantStatus)
+            .IsRequired();
+
+        builder.Property(c => c.OnboardingStateJson)
+            .HasMaxLength(4000);
+
+        builder.HasIndex(c => c.TenantCode)
+            .IsUnique();
+
         builder.Property(c => c.CreatedBy)
             .HasMaxLength(100);
 

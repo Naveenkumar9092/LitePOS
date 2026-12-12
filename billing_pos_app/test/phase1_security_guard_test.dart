@@ -43,6 +43,9 @@ void main() {
 
     test("Unauthenticated user is redirected to login from protected routes", () {
       expect(routeRedirectForUser(null, RouteNames.login), isNull);
+      expect(routeRedirectForUser(null, RouteNames.landing), isNull);
+      expect(routeRedirectForUser(null, RouteNames.pricing), isNull);
+      expect(routeRedirectForUser(null, RouteNames.register), isNull);
       expect(routeRedirectForUser(null, RouteNames.posBilling), RouteNames.login);
       expect(routeRedirectForUser(null, RouteNames.sadminDashboard), RouteNames.login);
       expect(routeRedirectForUser(null, RouteNames.sadminMonitoring), RouteNames.login);
@@ -53,6 +56,8 @@ void main() {
       expect(routeRedirectForUser(sadmin, RouteNames.sadminDashboard), isNull);
       expect(routeRedirectForUser(sadmin, RouteNames.sadminMonitoring), isNull);
       expect(routeRedirectForUser(sadmin, RouteNames.sadminPlatform), isNull);
+      expect(routeRedirectForUser(sadmin, RouteNames.sadminSaas), isNull);
+      expect(routeRedirectForUser(sadmin, RouteNames.subscriptionBilling), RouteNames.sadminDashboard);
       expect(routeRedirectForUser(sadmin, RouteNames.users), isNull);
 
       expect(routeRedirectForUser(sadmin, RouteNames.posBilling), RouteNames.sadminDashboard);
@@ -60,18 +65,31 @@ void main() {
       expect(routeRedirectForUser(sadmin, RouteNames.payments), RouteNames.sadminDashboard);
       expect(routeRedirectForUser(sadmin, RouteNames.reports), RouteNames.sadminDashboard);
       expect(routeRedirectForUser(sadmin, RouteNames.adminDashboard), RouteNames.sadminDashboard);
+      expect(routeRedirectForUser(sadmin, RouteNames.hardware), RouteNames.sadminDashboard);
+      expect(routeRedirectForUser(sadmin, RouteNames.printerSettings), RouteNames.sadminDashboard);
+      expect(routeRedirectForUser(sadmin, RouteNames.printerConfiguration), RouteNames.sadminDashboard);
+      expect(routeRedirectForUser(sadmin, RouteNames.receiptDesign), RouteNames.sadminDashboard);
+      expect(routeRedirectForUser(sadmin, RouteNames.printerTestPrint), RouteNames.sadminDashboard);
     });
 
-    test("Admin can access company routes and is blocked from SAdmin routes", () {
+    test("Admin can access company routes and is blocked from SAdmin and legacy multi-branch routes", () {
       expect(routeRedirectForUser(admin, RouteNames.adminDashboard), isNull);
-      expect(routeRedirectForUser(admin, RouteNames.branches), isNull);
+      expect(routeRedirectForUser(admin, RouteNames.branches), RouteNames.adminDashboard);
       expect(routeRedirectForUser(admin, RouteNames.posBilling), isNull);
       expect(routeRedirectForUser(admin, RouteNames.users), isNull);
       expect(routeRedirectForUser(admin, RouteNames.gstSettings), isNull);
+      expect(routeRedirectForUser(admin, RouteNames.hardware), isNull);
+      expect(routeRedirectForUser(admin, RouteNames.printerSettings), isNull);
+      expect(routeRedirectForUser(admin, RouteNames.printerConfiguration), isNull);
+      expect(routeRedirectForUser(admin, RouteNames.receiptDesign), isNull);
+      expect(routeRedirectForUser(admin, RouteNames.printerTestPrint), isNull);
+      expect(routeRedirectForUser(admin, RouteNames.subscriptionBilling), isNull);
+      expect(routeRedirectForUser(admin, RouteNames.onboarding), isNull);
 
       expect(routeRedirectForUser(admin, RouteNames.sadminDashboard), RouteNames.adminDashboard);
       expect(routeRedirectForUser(admin, RouteNames.sadminMonitoring), RouteNames.adminDashboard);
       expect(routeRedirectForUser(admin, RouteNames.sadminPlatform), RouteNames.adminDashboard);
+      expect(routeRedirectForUser(admin, RouteNames.sadminSaas), RouteNames.adminDashboard);
       expect(routeRedirectForUser(admin, RouteNames.companySetup), RouteNames.adminDashboard);
     });
 
@@ -84,11 +102,18 @@ void main() {
       expect(routeRedirectForUser(cashier, RouteNames.sadminDashboard), RouteNames.posBilling);
       expect(routeRedirectForUser(cashier, RouteNames.sadminMonitoring), RouteNames.posBilling);
       expect(routeRedirectForUser(cashier, RouteNames.sadminPlatform), RouteNames.posBilling);
+      expect(routeRedirectForUser(cashier, RouteNames.sadminSaas), RouteNames.posBilling);
+      expect(routeRedirectForUser(cashier, RouteNames.subscriptionBilling), RouteNames.posBilling);
       expect(routeRedirectForUser(cashier, RouteNames.branches), RouteNames.posBilling);
       expect(routeRedirectForUser(cashier, RouteNames.adminDashboard), RouteNames.posBilling);
       expect(routeRedirectForUser(cashier, RouteNames.users), RouteNames.posBilling);
       expect(routeRedirectForUser(cashier, RouteNames.gstSettings), RouteNames.posBilling);
       expect(routeRedirectForUser(cashier, RouteNames.products), RouteNames.posBilling);
+      expect(routeRedirectForUser(cashier, RouteNames.hardware), RouteNames.posBilling);
+      expect(routeRedirectForUser(cashier, RouteNames.printerSettings), RouteNames.posBilling);
+      expect(routeRedirectForUser(cashier, RouteNames.printerConfiguration), RouteNames.posBilling);
+      expect(routeRedirectForUser(cashier, RouteNames.receiptDesign), RouteNames.posBilling);
+      expect(routeRedirectForUser(cashier, RouteNames.printerTestPrint), RouteNames.posBilling);
     });
   });
 }

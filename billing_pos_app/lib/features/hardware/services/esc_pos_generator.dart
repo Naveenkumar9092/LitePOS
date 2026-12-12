@@ -2,6 +2,7 @@ import "dart:convert";
 import "dart:typed_data";
 import "../models/discovered_printer_model.dart";
 import "../models/printer_model.dart";
+import "../models/receipt_design_model.dart";
 
 /// Pure Dart ESC/POS byte builder for thermal receipt printers (80mm & 58mm).
 /// Supports cross-platform execution on Windows, Android, iOS without native driver lock-in.
@@ -88,20 +89,85 @@ class EscPosGenerator {
     return this;
   }
 
-  EscPosGenerator text(String text, {bool bold = false, bool doubleSize = false}) {
+  EscPosGenerator doubleHeight(bool enable) {
+    _builder.add(enable ? textDoubleHeight : textNormal);
+    return this;
+  }
+
+  EscPosGenerator text(
+    String text, {
+    bool bold = false,
+    bool doubleSize = false,
+    bool doubleHeight = false,
+  }) {
     if (bold) _builder.add(boldOn);
-    if (doubleSize) _builder.add(textDoubleSize);
+    if (doubleSize) {
+      _builder.add(textDoubleSize);
+    } else if (doubleHeight) {
+      _builder.add(textDoubleHeight);
+    }
 
     _builder.add(latin1.encode(text));
 
-    if (doubleSize) _builder.add(textNormal);
+    if (doubleSize || doubleHeight) _builder.add(textNormal);
     if (bold) _builder.add(boldOff);
     return this;
   }
 
-  EscPosGenerator textLine(String text, {bool bold = false, bool doubleSize = false}) {
-    this.text(text, bold: bold, doubleSize: doubleSize);
+  EscPosGenerator textLine(
+    String text, {
+    bool bold = false,
+    bool doubleSize = false,
+    bool doubleHeight = false,
+  }) {
+    this.text(text, bold: bold, doubleSize: doubleSize, doubleHeight: doubleHeight);
     _builder.addByte(lf);
+    return this;
+  }
+
+  /// Word-wraps [text] cleanly into lines no wider than [maxWidth].
+  static List<String> wrapText(String text, int maxWidth) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return [];
+    final safeWidth = maxWidth < 8 ? 8 : maxWidth;
+    final words = trimmed.split(RegExp(r"\s+"));
+    final lines = <String>[];
+    var current = "";
+
+    for (final word in words) {
+      if (word.length > safeWidth) {
+        if (current.isNotEmpty) {
+          lines.add(current);
+          current = "";
+        }
+        for (int i = 0; i < word.length; i += safeWidth) {
+          final end = (i + safeWidth < word.length) ? i + safeWidth : word.length;
+          lines.add(word.substring(i, end));
+        }
+      } else if (current.isEmpty) {
+        current = word;
+      } else if (current.length + 1 + word.length <= safeWidth) {
+        current = "$current $word";
+      } else {
+        lines.add(current);
+        current = word;
+      }
+    }
+    if (current.isNotEmpty) {
+      lines.add(current);
+    }
+    return lines;
+  }
+
+  EscPosGenerator wrappedTextLines(
+    String text, {
+    int? maxWidth,
+    bool bold = false,
+    bool doubleHeight = false,
+  }) {
+    for (final line in wrapText(text, maxWidth ?? columns)) {
+      textLine(line, bold: bold, doubleHeight: doubleHeight);
+    }
     return this;
   }
 
@@ -122,14 +188,33 @@ class EscPosGenerator {
     return divider("=");
   }
 
-  EscPosGenerator row(String leftText, String rightText) {
+  EscPosGenerator row(
+    String leftText,
+    String rightText, {
+    bool bold = false,
+    bool doubleHeight = false,
+  }) {
     final available = columns - leftText.length - rightText.length;
-    if (available > 0) {
+    if (available >= 1) {
       final padded = "$leftText${' ' * available}$rightText";
-      textLine(padded);
+      textLine(padded, bold: bold, doubleHeight: doubleHeight);
+    } else if (rightText.isEmpty) {
+      wrappedTextLines(leftText, bold: bold, doubleHeight: doubleHeight);
     } else {
-      textLine(leftText);
-      textLine(rightText.padLeft(columns));
+      final wrappedLeft = wrapText(leftText, columns);
+      for (int i = 0; i < wrappedLeft.length - 1; i++) {
+        textLine(wrappedLeft[i], bold: bold, doubleHeight: doubleHeight);
+      }
+      final lastLeft = wrappedLeft.isNotEmpty ? wrappedLeft.last : "";
+      final rem = columns - lastLeft.length - rightText.length;
+      if (rem >= 1) {
+        textLine("$lastLeft${' ' * rem}$rightText", bold: bold, doubleHeight: doubleHeight);
+      } else {
+        if (lastLeft.isNotEmpty) {
+          textLine(lastLeft, bold: bold, doubleHeight: doubleHeight);
+        }
+        textLine(rightText.padLeft(columns), bold: bold, doubleHeight: doubleHeight);
+      }
     }
     return this;
   }
@@ -162,34 +247,45 @@ class EscPosGenerator {
     return this;
   }
 
-  /// 5-Column table layout strictly formatted for 80mm (#, Item, Qty, Rate, Amount).
+  /// 5-Column table layout for 80mm (#, Item, Qty, Rate, Amount) with clean spacing & wrapping.
   EscPosGenerator table5Col(String col1, String col2, String col3, String col4, String col5) {
-    final int wSno = columns == 32 ? 2 : 3;
-    final int wQty = columns == 32 ? 3 : 5;
-    final int wRate = columns == 32 ? 6 : 8;
-    final int wAmt = columns == 32 ? 7 : 10;
-    final int wItem = columns - wSno - wQty - wRate - wAmt;
+    final int wSno = columns <= 36 ? 2 : 3;
+    final int wQty = columns <= 36 ? 4 : 5;
+    final int wRate = columns <= 36 ? 7 : 9;
+    final int wAmt = columns <= 36 ? 8 : 11;
+    final int wItem = (columns - wSno - wQty - wRate - wAmt).clamp(6, 40);
 
     final cSno = col1.padRight(wSno).substring(0, wSno);
-    final cItem = col2.padRight(wItem).substring(0, wItem);
+    final itemMax = wItem > 2 ? wItem - 1 : wItem;
+    final wrappedItem = wrapText(col2, itemMax);
+    final firstItem = (wrappedItem.isNotEmpty ? wrappedItem.first : "").padRight(wItem).substring(0, wItem);
     final cQty = col3.padLeft(wQty).substring(0, wQty);
     final cRate = col4.padLeft(wRate).substring(0, wRate);
     final cAmt = col5.padLeft(wAmt).substring(0, wAmt);
 
-    textLine("$cSno$cItem$cQty$cRate$cAmt");
+    textLine("$cSno$firstItem$cQty$cRate$cAmt");
+
+    for (int i = 1; i < wrappedItem.length; i++) {
+      textLine("${' ' * wSno}${wrappedItem[i]}");
+    }
     return this;
   }
 
   /// ESC/POS Standard 1D Barcode (Code 128 Subset B).
-  EscPosGenerator barcode(String data, {int height = 50, int width = 2}) {
+  /// Auto-clamps module width on 58mm printers (384 dots max) so barcodes stay centered & scannable.
+  EscPosGenerator barcode(String data, {int height = 46, int width = 2, bool showHumanText = true}) {
     if (data.isEmpty) return this;
+    final isNarrowPaper = paperSize == PrinterPaperSize.mm58 || columns <= 36;
+    final effectiveWidth = isNarrowPaper ? 1 : (data.length > 16 ? 1 : width.clamp(1, 6));
+    final effectiveHeight = isNarrowPaper ? height.clamp(32, 48) : height.clamp(36, 80);
+
     center();
     // GS h <height>: Set barcode height (1-255)
-    _builder.add(Uint8List.fromList([gs, 0x68, height.clamp(1, 255)]));
+    _builder.add(Uint8List.fromList([gs, 0x68, effectiveHeight]));
     // GS w <width>: Set module width (1-6)
-    _builder.add(Uint8List.fromList([gs, 0x77, width.clamp(1, 6)]));
-    // GS H 2: Print HRI characters below the barcode
-    _builder.add(Uint8List.fromList([gs, 0x48, 0x02]));
+    _builder.add(Uint8List.fromList([gs, 0x77, effectiveWidth]));
+    // GS H 2: Print HRI characters below barcode; GS H 0: Hide HRI text
+    _builder.add(Uint8List.fromList([gs, 0x48, showHumanText ? 0x02 : 0x00]));
     // GS k 73: Format B Code 128 ({B + text)
     final code128Text = "{B$data";
     final dataBytes = latin1.encode(code128Text);
@@ -248,7 +344,7 @@ class EscPosGenerator {
   }
 
   EscPosGenerator cut({bool full = false}) {
-    feed(3);
+    feed(2);
     _builder.add(full ? paperCutFull : paperCutPartial);
     return this;
   }
@@ -261,12 +357,27 @@ class EscPosGenerator {
     return base64Encode(toBytes());
   }
 
+  /// Applies requested ReceiptAlignment command.
+  void setAlignment(ReceiptAlignment alignment) {
+    switch (alignment) {
+      case ReceiptAlignment.left:
+        left();
+        break;
+      case ReceiptAlignment.right:
+        right();
+        break;
+      case ReceiptAlignment.center:
+        center();
+        break;
+    }
+  }
+
   /// Builds a standard test print ESC/POS receipt
   static Uint8List buildTestReceipt(PrinterConfigurationModel config) {
     final gen = EscPosGenerator.fromModel(config);
     gen.center();
-    gen.textLine("=== TEST PRINT ===", bold: true, doubleSize: true);
-    gen.textLine("PulsePOS / LitePOS Billing System");
+    gen.textLine("LISTPOS", bold: true, doubleSize: true);
+    gen.textLine("TEST PRINT", bold: true);
     gen.textLine("Date: ${DateTime.now().toLocal().toString().split('.')[0]}");
     gen.left();
     gen.divider();
@@ -281,7 +392,7 @@ class EscPosGenerator {
     if (config.bluetoothMacAddress != null && config.bluetoothMacAddress!.isNotEmpty) {
       gen.row("Bluetooth MAC:", config.bluetoothMacAddress!);
     }
-    gen.row("Paper Size:", config.paperSize == PrinterPaperSize.mm58 ? "58mm (32 Col)" : "80mm (48 Col)");
+    gen.row("Paper Width:", config.is58mm ? "58mm (${config.effectiveColumns} Col)" : "80mm (${config.effectiveColumns} Col)");
     gen.row("Auto-Cut:", config.autoCutReceipt ? "Enabled" : "Disabled");
     gen.row("Cash Drawer:", config.openCashDrawer ? "Enabled" : "Disabled");
     gen.divider();
@@ -360,9 +471,10 @@ class EscPosGenerator {
     return gen.toBytes();
   }
 
-  /// Builds a customer retail invoice thermal receipt matching the 80mm thermal design specifications.
+  /// Builds a customer retail invoice thermal receipt dynamically adapting to 58mm or 80mm.
   static Uint8List buildInvoiceReceipt({
     required PrinterConfigurationModel config,
+    ReceiptDesignModel? design,
     required String shopName,
     required String invoiceNumber,
     required String cashierName,
@@ -371,9 +483,11 @@ class EscPosGenerator {
     required List<Map<String, dynamic>> items,
     required double subTotal,
     required double discountAmount,
+    double? taxableAmount,
     required double taxAmount,
     required double grandTotal,
     required String paymentMode,
+    List<Map<String, dynamic>>? splitPayments,
     String? upiId,
     String? footerNote,
     DateTime? invoiceDateUtc,
@@ -386,28 +500,42 @@ class EscPosGenerator {
     String brandName = "ListPos",
   }) {
     final gen = EscPosGenerator.fromModel(config);
+    final effectiveDesign = design ?? config.receiptDesign;
+    final is58 = config.is58mm;
+    final cols = gen.columns;
+    final isHighDensity = config.printDensity >= 3;
 
     // 1. Header: ListPos Branding & Shop Details
-    gen.center();
-    gen.textLine(brandName.toUpperCase(), bold: true);
-    gen.textLine(shopName, bold: true, doubleSize: true);
-    if (shopAddress != null && shopAddress.isNotEmpty) {
-      gen.textLine(shopAddress);
+    gen.setAlignment(effectiveDesign.headerAlignment);
+    if (effectiveDesign.showListPosLogo) {
+      gen.textLine(brandName.toUpperCase(), bold: true);
     }
-    if (shopContact != null && shopContact.isNotEmpty) {
-      gen.textLine("Phone: $shopContact");
+    if (effectiveDesign.showShopName) {
+      final shopFitsDoubleWidth = shopName.length <= (cols ~/ 2);
+      if (shopFitsDoubleWidth && !is58) {
+        gen.textLine(shopName, bold: true, doubleSize: true);
+      } else {
+        gen.wrappedTextLines(shopName, bold: true, doubleHeight: true);
+      }
     }
-    if (gstin != null && gstin.isNotEmpty) {
+    if (effectiveDesign.showShopAddress && shopAddress != null && shopAddress.isNotEmpty) {
+      gen.wrappedTextLines(shopAddress, bold: isHighDensity);
+    }
+    if (effectiveDesign.showPhoneNumber && shopContact != null && shopContact.isNotEmpty) {
+      gen.textLine("Phone: $shopContact", bold: isHighDensity);
+    }
+    if (effectiveDesign.showGstin && gstin != null && gstin.isNotEmpty) {
       gen.textLine("GSTIN: $gstin", bold: true);
     }
     if (config.headerCustomText != null && config.headerCustomText!.isNotEmpty) {
-      gen.textLine(config.headerCustomText!);
+      gen.wrappedTextLines(config.headerCustomText!);
     }
-    gen.divider("=");
+    gen.center();
+    gen.divider("-");
     gen.textLine("TAX INVOICE", bold: true);
     gen.divider("-");
 
-    // 2. Invoice Metadata (Strict requirement: Combined Date & Time into ONE field)
+    // 2. Invoice Metadata (Combined Date & Time into ONE field)
     gen.left();
     final dt = (invoiceDateUtc ?? DateTime.now()).toLocal();
     final day = dt.day.toString().padLeft(2, "0");
@@ -417,101 +545,239 @@ class EscPosGenerator {
     final minute = dt.minute.toString().padLeft(2, "0");
     final ampm = dt.hour >= 12 ? "PM" : "AM";
     final formattedDateTime = "$day-$month-$year ${hour.toString().padLeft(2, '0')}:$minute $ampm";
+    final cashierLabel = cashierName.isNotEmpty ? cashierName : "Counter";
 
-    gen.row("Bill No: $invoiceNumber", "Date: $formattedDateTime");
-    gen.row("Cashier: ${cashierName.isNotEmpty ? cashierName : 'Counter'}", "");
+    if (is58) {
+      if (effectiveDesign.showBillNumber) {
+        gen.wrappedTextLines("Bill No: $invoiceNumber", bold: true);
+      }
+      if (effectiveDesign.showDateTime) {
+        gen.textLine("Date: $formattedDateTime");
+      }
+      if (effectiveDesign.showCashierName) {
+        gen.wrappedTextLines("Cashier: $cashierLabel");
+      }
+    } else {
+      if (effectiveDesign.showBillNumber && effectiveDesign.showDateTime) {
+        gen.row("Bill No: $invoiceNumber", "Date: $formattedDateTime", bold: isHighDensity);
+      } else {
+        if (effectiveDesign.showBillNumber) {
+          gen.wrappedTextLines("Bill No: $invoiceNumber", bold: true);
+        }
+        if (effectiveDesign.showDateTime) {
+          gen.textLine("Date: $formattedDateTime");
+        }
+      }
+      if (effectiveDesign.showCashierName) {
+        gen.wrappedTextLines("Cashier: $cashierLabel");
+      }
+    }
 
-    // 3. Customer Information (Conditional: only when available, no walk-in placeholders)
+    // 3. Customer Information (Conditional: hidden if empty / Walk-in placeholder)
     final cleanCustomer = customerName.trim();
+    final cleanMobile = customerMobile.trim();
     final isCustomerAvailable = cleanCustomer.isNotEmpty &&
         cleanCustomer.toLowerCase() != "walk-in" &&
         cleanCustomer.toLowerCase() != "walk-in customer" &&
         cleanCustomer.toLowerCase() != "walk-in guest";
 
-    if (isCustomerAvailable) {
+    final showCustNameLine = effectiveDesign.showCustomerName && isCustomerAvailable;
+    final showCustMobileLine = effectiveDesign.showCustomerMobile && cleanMobile.isNotEmpty && isCustomerAvailable;
+
+    if (showCustNameLine || showCustMobileLine) {
       gen.divider("-");
-      gen.row("Customer: $cleanCustomer", customerMobile.isNotEmpty ? "Ph: $customerMobile" : "");
-    }
-    gen.divider("-");
-
-    // 4. Product Items Table (5 Columns: #, Item, Qty, Rate, Amount)
-    gen.table5Col("#", "Item", "Qty", "Rate", "Amount");
-    gen.divider("-");
-
-    int itemIdx = 1;
-    for (final it in items) {
-      final name = (it["productName"] as String? ?? it["productNameSnapshot"] as String? ?? "Item");
-      final qty = (it["quantity"] as num?)?.toInt() ?? 1;
-      final rate = (it["unitPrice"] as num?)?.toDouble() ?? 0.0;
-      final total = (it["lineTotal"] as num?)?.toDouble() ?? 0.0;
-
-      gen.table5Col(
-        "$itemIdx",
-        name,
-        qty.toString(),
-        rate.toStringAsFixed(2),
-        total.toStringAsFixed(2),
-      );
-      itemIdx++;
-    }
-
-    // 5. Billing Summary
-    gen.divider("-");
-    gen.row("Subtotal:", "Rs. ${subTotal.toStringAsFixed(2)}");
-    if (discountAmount > 0) {
-      gen.row("Discount:", "-Rs. ${discountAmount.toStringAsFixed(2)}");
-    }
-    final taxable = (subTotal - discountAmount).clamp(0.0, double.infinity);
-    gen.row("Taxable Amount:", "Rs. ${taxable.toStringAsFixed(2)}");
-
-    if (taxAmount > 0) {
-      if (isIgst) {
-        gen.row("IGST:", "Rs. ${taxAmount.toStringAsFixed(2)}");
+      if (is58) {
+        if (showCustNameLine) {
+          gen.wrappedTextLines("Customer: $cleanCustomer", bold: true);
+        }
+        if (showCustMobileLine) {
+          gen.textLine("Mobile: $cleanMobile");
+        }
       } else {
-        final halfTax = taxAmount / 2;
-        gen.row("CGST:", "Rs. ${halfTax.toStringAsFixed(2)}");
-        gen.row("SGST:", "Rs. ${halfTax.toStringAsFixed(2)}");
+        gen.row(
+          showCustNameLine ? "Customer: $cleanCustomer" : "",
+          showCustMobileLine ? "Mobile: $cleanMobile" : "",
+        );
+      }
+    }
+    gen.divider("-");
+
+    // 4. Product Items Table (Adapts dynamically to 58mm vs 80mm)
+    if (is58) {
+      gen.row(
+        effectiveDesign.showItemName ? "Item" : "",
+        effectiveDesign.showQuantity ? "Qty" : "",
+        bold: true,
+      );
+      gen.divider("-");
+
+      int itemIdx = 1;
+      for (final it in items) {
+        final rawName = (it["productName"] as String? ?? it["productNameSnapshot"] as String? ?? "Item").trim();
+        final qty = (it["quantity"] as num?)?.toInt() ?? 1;
+        final rate = (it["unitPrice"] as num?)?.toDouble() ?? 0.0;
+        final total = (it["lineTotal"] as num?)?.toDouble() ?? 0.0;
+        final labelName = effectiveDesign.showSerialNumber
+            ? "$itemIdx. ${rawName.isEmpty ? 'Item' : rawName}"
+            : (rawName.isEmpty ? "Item" : rawName);
+
+        if (effectiveDesign.showItemName || effectiveDesign.showQuantity) {
+          final nameWidth = (cols - 6).clamp(12, 32);
+          final nameLines = effectiveDesign.showItemName ? wrapText(labelName, nameWidth) : ["#$itemIdx"];
+          final firstLine = nameLines.isNotEmpty ? nameLines.first : "Item";
+          gen.row(
+            firstLine,
+            effectiveDesign.showQuantity ? qty.toString() : "",
+            bold: isHighDensity,
+          );
+          for (int i = 1; i < nameLines.length; i++) {
+            gen.textLine(nameLines[i], bold: isHighDensity);
+          }
+        }
+        if (effectiveDesign.showRate) {
+          gen.row("Rate:", "Rs.${rate.toStringAsFixed(2)}");
+        }
+        if (effectiveDesign.showAmount) {
+          gen.row("Amount:", "Rs.${total.toStringAsFixed(2)}", bold: true);
+        }
+        if (itemIdx < items.length) {
+          gen.textLine("-" * cols);
+        }
+        itemIdx++;
+      }
+    } else {
+      gen.table5Col(
+        effectiveDesign.showSerialNumber ? "#" : "",
+        effectiveDesign.showItemName ? "Item" : "",
+        effectiveDesign.showQuantity ? "Qty" : "",
+        effectiveDesign.showRate ? "Rate" : "",
+        effectiveDesign.showAmount ? "Amount" : "",
+      );
+      gen.divider("-");
+
+      int itemIdx = 1;
+      for (final it in items) {
+        final name = (it["productName"] as String? ?? it["productNameSnapshot"] as String? ?? "Item").trim();
+        final qty = (it["quantity"] as num?)?.toInt() ?? 1;
+        final rate = (it["unitPrice"] as num?)?.toDouble() ?? 0.0;
+        final total = (it["lineTotal"] as num?)?.toDouble() ?? 0.0;
+
+        gen.table5Col(
+          effectiveDesign.showSerialNumber ? "$itemIdx" : "",
+          effectiveDesign.showItemName ? name : "",
+          effectiveDesign.showQuantity ? qty.toString() : "",
+          effectiveDesign.showRate ? rate.toStringAsFixed(2) : "",
+          effectiveDesign.showAmount ? total.toStringAsFixed(2) : "",
+        );
+        itemIdx++;
       }
     }
 
-    gen.divider("=");
-    gen.textLine("GRAND TOTAL:  Rs. ${grandTotal.toStringAsFixed(2)}", bold: true, doubleSize: true);
-    gen.divider("=");
+    // 5. Billing Summary (Uses exact billing values, no recalculation)
+    gen.divider("-");
+    if (effectiveDesign.showSubtotal) {
+      gen.row("Subtotal:", "Rs.${subTotal.toStringAsFixed(2)}");
+    }
+    if (effectiveDesign.showDiscount && discountAmount > 0) {
+      gen.row("Discount:", "-Rs.${discountAmount.toStringAsFixed(2)}");
+    }
+    final effectiveTaxable = taxableAmount ?? (subTotal - discountAmount).clamp(0.0, double.infinity);
+    if (effectiveDesign.showTaxableAmount) {
+      gen.row("Taxable Amount:", "Rs.${effectiveTaxable.toStringAsFixed(2)}");
+    }
+
+    if (taxAmount > 0) {
+      if (isIgst) {
+        if (effectiveDesign.showIgst) {
+          gen.row("IGST:", "Rs.${taxAmount.toStringAsFixed(2)}");
+        }
+      } else {
+        final halfTax = taxAmount / 2;
+        if (effectiveDesign.showCgst) {
+          gen.row("CGST:", "Rs.${halfTax.toStringAsFixed(2)}");
+        }
+        if (effectiveDesign.showSgst) {
+          gen.row("SGST:", "Rs.${halfTax.toStringAsFixed(2)}");
+        }
+      }
+    }
+
+    if (effectiveDesign.showGrandTotal) {
+      gen.divider("-");
+      final grandLabel = "GRAND TOTAL:";
+      final grandValue = "Rs.${grandTotal.toStringAsFixed(2)}";
+      gen.row(
+        grandLabel,
+        grandValue,
+        bold: true,
+        doubleHeight: is58 || config.fontSize == PrinterFontSize.large || (grandLabel.length + grandValue.length + 1) > (cols ~/ 2),
+      );
+      gen.divider("-");
+    }
 
     // 6. Payment Information
     final effectivePaid = paidAmount ?? grandTotal;
-    gen.row("Payment Mode: $paymentMode", "Paid: Rs. ${effectivePaid.toStringAsFixed(2)}");
-    if (balanceAmount != null && balanceAmount > 0) {
-      gen.row("Balance Due:", "Rs. ${balanceAmount.toStringAsFixed(2)}");
+    if (effectiveDesign.showPaymentMode) {
+      if (splitPayments != null && splitPayments.length > 1) {
+        gen.textLine("Split Payments:", bold: true);
+        for (final leg in splitPayments) {
+          final mode = leg["mode"]?.toString() ?? "Cash";
+          final amt = (leg["amount"] as num?)?.toDouble() ?? 0.0;
+          gen.row("  $mode:", "Rs.${amt.toStringAsFixed(2)}");
+        }
+      } else {
+        gen.row("Payment Mode:", paymentMode, bold: true);
+      }
+    }
+    if (effectiveDesign.showPaidAmount) {
+      gen.row("Paid:", "Rs.${effectivePaid.toStringAsFixed(2)}");
+    }
+    if (effectiveDesign.showBalanceOrChange) {
+      if (effectivePaid > grandTotal + 0.009) {
+        gen.row("Change:", "Rs.${(effectivePaid - grandTotal).toStringAsFixed(2)}");
+      }
+      if (balanceAmount != null && balanceAmount > 0) {
+        gen.row("Balance Due:", "Rs.${balanceAmount.toStringAsFixed(2)}", bold: true);
+      }
     }
 
     // 7. Dynamic Barcode
-    gen.feed(1);
-    gen.barcode(invoiceNumber);
+    if (effectiveDesign.showBarcode) {
+      gen.feed(1);
+      gen.barcode(
+        invoiceNumber,
+        height: is58 ? 42 : 50,
+        showHumanText: effectiveDesign.showInvoiceNumberBelowBarcode,
+      );
+    }
 
     // Dynamic UPI QR Code (Only if configured and available)
-    if (config.printQrCode && upiId != null && upiId.isNotEmpty && grandTotal > 0) {
-      gen.feed(1);
+    if (effectiveDesign.showUpiQr && config.printQrCode && upiId != null && upiId.isNotEmpty && grandTotal > 0) {
       gen.upiPaymentQr(upiId: upiId, amount: grandTotal, merchantName: shopName);
     }
 
     // 8. Receipt Footer
-    gen.feed(1);
-    gen.center();
-    gen.textLine("Thank You!", bold: true);
-    gen.textLine("Visit Again!", bold: true);
-    if (footerNote != null && footerNote.isNotEmpty) {
-      gen.textLine(footerNote);
-    } else if (config.footerCustomText != null && config.footerCustomText!.isNotEmpty) {
-      gen.textLine(config.footerCustomText!);
+    if (effectiveDesign.showThankYouMessage) {
+      gen.setAlignment(effectiveDesign.footerAlignment);
+      final msg = (footerNote != null && footerNote.isNotEmpty)
+          ? footerNote
+          : (effectiveDesign.thankYouMessage.isNotEmpty
+              ? effectiveDesign.thankYouMessage
+              : (config.footerCustomText ?? "Thank You!\nVisit Again!"));
+      for (final line in msg.split("\n")) {
+        if (line.trim().isNotEmpty) {
+          gen.wrappedTextLines(line.trim(), bold: true);
+        }
+      }
     }
-    gen.feed(2);
 
     if (config.openCashDrawer) {
       gen.kickCashDrawer();
     }
     if (config.autoCutReceipt) {
       gen.cut();
+    } else {
+      gen.feed(1);
     }
 
     return gen.toBytes();

@@ -115,5 +115,24 @@ class ApiEndpoints {
   static const String settingsPreferences = "/settings/preferences";
   static const String settingsBackup = "/settings/backup";
   static const String settingsSystemInfo = "/settings/system-info";
+
+  // Multi-Tenant SaaS: Public, Onboarding, Subscriptions, Payments & SAdmin
+  static const String publicPlans = "/public/plans";
+  static const String publicSendOtp = "/public/send-otp";
+  static const String publicRegister = "/public/register";
+  static const String publicContact = "/public/contact";
+  static const String onboardingChecklist = "/onboarding/checklist";
+  static const String subscriptionPlans = "/subscription-plans";
+  static const String subscriptionsCurrent = "/subscriptions/current";
+  static const String subscriptionsInvoices = "/subscriptions/invoices";
+  static const String subscriptionsSelectPlan = "/subscriptions/select-plan";
+  static const String subscriptionsAdminTenants = "/subscriptions/admin/tenants";
+  static const String subscriptionsAdminRunLifecycle = "/subscriptions/admin/run-lifecycle";
+  static const String saasPaymentsCheckout = "/saas-payments/checkout";
+  static const String saasPaymentsVerify = "/saas-payments/verify";
+  static const String saasPaymentsHistory = "/saas-payments/history";
+  static const String saasPaymentsAdminTransactions = "/saas-payments/admin/transactions";
+  static const String sadminSaasOverview = "/sadmin/saas/overview";
+  static const String sadminSupportGrants = "/support-access";
 }
 

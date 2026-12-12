@@ -83,6 +83,11 @@ public class BranchService : IBranchService
 
     public async Task<ApiResponse<BranchDto>> CreateBranchAsync(CreateBranchDto dto, CancellationToken cancellationToken = default)
     {
+        if (_currentUserService.Role != RoleConstants.SAdmin)
+        {
+            return ApiResponse<BranchDto>.Fail("Multi-branch management is disabled. Each tenant manages one shop.");
+        }
+
         long targetCompanyId;
         if (_currentUserService.Role == RoleConstants.SAdmin && dto.CompanyId.HasValue && dto.CompanyId.Value > 0)
         {
@@ -95,6 +100,13 @@ public class BranchService : IBranchService
         else
         {
             return ApiResponse<BranchDto>.Fail("Company context is required to create a branch.");
+        }
+
+        var existingShopExists = await _shopRepository.Query()
+            .AnyAsync(s => s.CompanyId == targetCompanyId && s.IsActive, cancellationToken);
+        if (existingShopExists)
+        {
+            return ApiResponse<BranchDto>.Fail("This tenant already has an active shop. Each tenant is limited to one shop.");
         }
 
         var company = await _companyRepository.GetByIdAsync(targetCompanyId, cancellationToken);

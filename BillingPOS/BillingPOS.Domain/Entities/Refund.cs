@@ -5,6 +5,7 @@ namespace BillingPOS.Domain.Entities;
 public class Refund : BaseEntity<long>
 {
     public Guid RefundGuid { get; set; } = Guid.NewGuid();
+    public long CompanyId { get; set; } = 1;
     public long InvoiceId { get; set; }
     public long? PaymentId { get; set; }
     public decimal Amount { get; set; }

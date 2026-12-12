@@ -38,6 +38,13 @@ public class PlatformBackgroundJobService : BackgroundService
                     "PlatformHealthAndMaintenance",
                     health.DatabaseConnected,
                     health.DatabaseConnected ? null : "Database connectivity check failed");
+
+                var subscriptionService = scope.ServiceProvider.GetService<ISubscriptionService>();
+                if (subscriptionService != null)
+                {
+                    await subscriptionService.ProcessLifecycleAndRemindersAsync(stoppingToken);
+                    _jobTracker.RecordRun("SubscriptionLifecycleAndReminders", true, null);
+                }
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {

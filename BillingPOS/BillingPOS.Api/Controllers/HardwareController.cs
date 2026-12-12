@@ -61,7 +61,7 @@ public class HardwareController : ControllerBase
     /// Creates a new thermal printer configuration.
     /// </summary>
     [HttpPost("printers")]
-    [Authorize(Roles = "SAdmin,Admin")]
+    [Authorize(Roles = "Admin")]
     [ProducesResponseType(typeof(ApiResponse<PrinterConfigurationDto>), StatusCodes.Status201Created)]
     public async Task<IActionResult> CreatePrinter([FromBody] CreatePrinterConfigurationDto dto, CancellationToken cancellationToken)
     {
@@ -73,7 +73,7 @@ public class HardwareController : ControllerBase
     /// Updates an existing thermal printer configuration.
     /// </summary>
     [HttpPut("printers/{id:long}")]
-    [Authorize(Roles = "SAdmin,Admin")]
+    [Authorize(Roles = "Admin")]
     [ProducesResponseType(typeof(ApiResponse<PrinterConfigurationDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> UpdatePrinter([FromRoute] long id, [FromBody] UpdatePrinterConfigurationDto dto, CancellationToken cancellationToken)
     {
@@ -85,7 +85,7 @@ public class HardwareController : ControllerBase
     /// Deactivates a thermal printer configuration.
     /// </summary>
     [HttpDelete("printers/{id:long}")]
-    [Authorize(Roles = "SAdmin,Admin")]
+    [Authorize(Roles = "Admin")]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status200OK)]
     public async Task<IActionResult> DeletePrinter([FromRoute] long id, CancellationToken cancellationToken)
     {
@@ -100,7 +100,7 @@ public class HardwareController : ControllerBase
     /// Sets a printer as the default receipt printer.
     /// </summary>
     [HttpPost("printers/{id:long}/set-default")]
-    [Authorize(Roles = "SAdmin,Admin")]
+    [Authorize(Roles = "Admin")]
     [ProducesResponseType(typeof(ApiResponse<PrinterConfigurationDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> SetDefaultPrinter([FromRoute] long id, CancellationToken cancellationToken)
     {
@@ -112,7 +112,7 @@ public class HardwareController : ControllerBase
     /// Generates ESC/POS test receipt bytes with alignment and paper cut.
     /// </summary>
     [HttpPost("test-print")]
-    [Authorize(Roles = "SAdmin,Admin,Cashier")]
+    [Authorize(Roles = "Admin")]
     [ProducesResponseType(typeof(ApiResponse<TestPrintResultDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> TestPrint([FromQuery] long? printerId, CancellationToken cancellationToken)
     {

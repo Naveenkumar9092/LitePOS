@@ -25,6 +25,7 @@ public class SyncService : ISyncService
     private readonly ICurrentUserService _currentUserService;
     private readonly IDateTimeService _dateTimeService;
     private readonly ILogger<SyncService> _logger;
+    private readonly ISubscriptionService? _subscriptionService;
 
     public SyncService(
         IRepository<Device, string> deviceRepository,
@@ -40,7 +41,8 @@ public class SyncService : ISyncService
         IUnitOfWork unitOfWork,
         ICurrentUserService currentUserService,
         IDateTimeService dateTimeService,
-        ILogger<SyncService> logger)
+        ILogger<SyncService> logger,
+        ISubscriptionService? subscriptionService = null)
     {
         _deviceRepository = deviceRepository;
         _invoiceRepository = invoiceRepository;
@@ -56,6 +58,7 @@ public class SyncService : ISyncService
         _currentUserService = currentUserService;
         _dateTimeService = dateTimeService;
         _logger = logger;
+        _subscriptionService = subscriptionService;
     }
 
     public async Task<DeviceStatusDto> RegisterDeviceAsync(RegisterDeviceDto dto, CancellationToken cancellationToken = default)
@@ -145,9 +148,26 @@ public class SyncService : ISyncService
         {
             throw new UnauthorizedAccessException("Authenticated company context is required for sync push.");
         }
+        if (_subscriptionService != null)
+        {
+            var ent = await _subscriptionService.GetEntitlementsAsync(companyId, cancellationToken);
+            if (ent.HasSubscription && (!ent.CanWriteData || !ent.EnableOfflinePos))
+            {
+                throw new UnauthorizedAccessException("Subscription expired or offline POS disabled; renew subscription before syncing.");
+            }
+        }
         if (shopId <= 0)
         {
-            shopId = 1; // Fallback only if company-level admin pushes without explicit branch claim
+            var tenantCompany = await _companyRepository.Query()
+                .Include(c => c.Shops)
+                .FirstOrDefaultAsync(c => c.Id == companyId, cancellationToken);
+            shopId = tenantCompany?.Shops.FirstOrDefault(s => s.IsDefault && s.IsActive)?.Id
+                ?? tenantCompany?.Shops.FirstOrDefault(s => s.IsActive)?.Id
+                ?? 0;
+            if (shopId <= 0)
+            {
+                throw new UnauthorizedAccessException("Active shop context is required for sync push.");
+            }
         }
 
         // 1. Process Offline Customers
@@ -217,9 +237,9 @@ public class SyncService : ISyncService
             {
                 try
                 {
-                    // Check duplicate invoice GUID (Idempotency)
+                    // Check duplicate invoice GUID within this tenant (Idempotency)
                     var existingInvoice = await _invoiceRepository.Query()
-                        .FirstOrDefaultAsync(i => i.InvoiceGuid == invDto.InvoiceGuid, cancellationToken);
+                        .FirstOrDefaultAsync(i => i.CompanyId == companyId && i.InvoiceGuid == invDto.InvoiceGuid, cancellationToken);
 
                     if (existingInvoice != null)
                     {
@@ -227,11 +247,20 @@ public class SyncService : ISyncService
                         continue;
                     }
 
-                    // Resolve customer ID
-                    long? resolvedCustomerId = invDto.CustomerId;
+                    // Resolve customer ID strictly within this tenant
+                    long? resolvedCustomerId = null;
                     if (invDto.CustomerGuid.HasValue && customerGuidMap.TryGetValue(invDto.CustomerGuid.Value, out var cid))
                     {
                         resolvedCustomerId = cid;
+                    }
+                    else if (invDto.CustomerId.HasValue && invDto.CustomerId.Value > 0)
+                    {
+                        var customerExistsInTenant = await _customerRepository.Query()
+                            .AnyAsync(c => c.Id == invDto.CustomerId.Value && c.CompanyId == companyId, cancellationToken);
+                        if (customerExistsInTenant)
+                        {
+                            resolvedCustomerId = invDto.CustomerId.Value;
+                        }
                     }
 
                     var invoice = new Invoice
@@ -320,6 +349,8 @@ public class SyncService : ISyncService
         // Audit Log
         var auditLog = new SyncAuditLog
         {
+            CompanyId = companyId,
+            ShopId = shopId,
             DeviceId = request.DeviceId,
             SyncType = "Push",
             Status = errors.Count == 0 ? "Success" : (syncedInvoices.Count + syncedCustomers.Count > 0 ? "Partial" : "Failed"),
@@ -575,6 +606,8 @@ public class SyncService : ISyncService
         // Audit Log
         var auditLog = new SyncAuditLog
         {
+            CompanyId = companyId,
+            ShopId = shopId,
             DeviceId = request.DeviceId,
             SyncType = "Pull",
             Status = "Success",

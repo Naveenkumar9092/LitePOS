@@ -20,6 +20,7 @@ public class ProductService : IProductService
     private readonly IValidator<CreateProductDto> _createValidator;
     private readonly IValidator<UpdateProductDto> _updateValidator;
     private readonly ILogger<ProductService> _logger;
+    private readonly ISubscriptionService? _subscriptionService;
 
     public ProductService(
         IRepository<Product> productRepository,
@@ -30,7 +31,8 @@ public class ProductService : IProductService
         IDateTimeService dateTimeService,
         IValidator<CreateProductDto> createValidator,
         IValidator<UpdateProductDto> updateValidator,
-        ILogger<ProductService> logger)
+        ILogger<ProductService> logger,
+        ISubscriptionService? subscriptionService = null)
     {
         _productRepository = productRepository;
         _categoryRepository = categoryRepository;
@@ -41,6 +43,7 @@ public class ProductService : IProductService
         _createValidator = createValidator;
         _updateValidator = updateValidator;
         _logger = logger;
+        _subscriptionService = subscriptionService;
     }
 
     public async Task<ApiResponse<ProductDto>> CreateProductAsync(CreateProductDto dto, CancellationToken cancellationToken = default)
@@ -52,15 +55,28 @@ public class ProductService : IProductService
             return ApiResponse<ProductDto>.FailureResult("Validation failed.", errors);
         }
 
-        // Check if category exists
+        // Get tenant company ID (fail-closed for authenticated requests)
+        if (_currentUserService.IsAuthenticated && (!_currentUserService.CompanyId.HasValue || _currentUserService.CompanyId.Value <= 0))
+        {
+            return ApiResponse<ProductDto>.FailureResult("Authenticated tenant context is required.");
+        }
+        long companyId = _currentUserService.CompanyId ?? 1;
+
+        if (_subscriptionService != null)
+        {
+            var limitCheck = await _subscriptionService.EnsureCanAddProductAsync(companyId, cancellationToken);
+            if (!limitCheck.Success)
+            {
+                return ApiResponse<ProductDto>.FailureResult(limitCheck.Message);
+            }
+        }
+
+        // Check if category exists within this tenant
         var category = await _categoryRepository.GetByIdAsync(dto.CategoryId, cancellationToken);
-        if (category == null)
+        if (category == null || category.CompanyId != companyId)
         {
             return ApiResponse<ProductDto>.FailureResult("The selected category does not exist.");
         }
-
-        // Get tenant company ID
-        long companyId = _currentUserService.CompanyId ?? 1;
 
         // Check for duplicate product name within the active products for THIS company
         var exists = await _productRepository.Query()

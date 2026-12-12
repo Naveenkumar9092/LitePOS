@@ -16,7 +16,14 @@ public class Company : AuditableEntity<long>
     public string? Website { get; set; }
     public string? LogoStorageKey { get; set; }
 
-    // Navigation properties - Multi-branch (1 Company -> N Shops/Branches)
+    // SaaS Tenant Lifecycle Metadata (1 Company = 1 Tenant)
+    public string? TenantCode { get; set; }
+    public TenantStatus TenantStatus { get; set; } = TenantStatus.Active;
+    public long? OwnerUserId { get; set; }
+    public DateTime? TrialEndsAtUtc { get; set; }
+    public string? OnboardingStateJson { get; set; }
+
+    // Navigation properties - Tenant Shop (1:1 primary shop) & Users
     public virtual PosApplication? Application { get; set; }
     public virtual ICollection<Shop> Shops { get; set; } = new List<Shop>();
     public virtual ICollection<User> Users { get; set; } = new List<User>();

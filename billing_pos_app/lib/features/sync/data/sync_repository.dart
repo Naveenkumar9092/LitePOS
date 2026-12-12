@@ -126,11 +126,21 @@ class SyncRepository {
       final invoicesPayload = List<Map<String, dynamic>>.from(invoices);
       final syncedInvoiceIds = <int>[];
 
-      // If no explicit invoices supplied, gather all unsynced invoices from local SQLite
+      // Resolve active tenant CompanyId for scoped sync push
+      int? activeCompanyId;
+      final userRows = await db.query(DatabaseTables.localUser, limit: 1);
+      if (userRows.isNotEmpty) {
+        activeCompanyId = (userRows.first["CompanyId"] as num?)?.toInt();
+      }
+
+      // If no explicit invoices supplied, gather unsynced invoices for current active tenant only
       if (invoicesPayload.isEmpty) {
         final unsynced = await db.query(
           DatabaseTables.localInvoice,
-          where: "SyncStatus = 0 AND InvoiceStatus != 3",
+          where: activeCompanyId != null
+              ? "CompanyId = ? AND SyncStatus = 0 AND InvoiceStatus != 3"
+              : "SyncStatus = 0 AND InvoiceStatus != 3",
+          whereArgs: activeCompanyId != null ? [activeCompanyId] : null,
         );
 
         for (final row in unsynced) {
@@ -213,7 +223,10 @@ class SyncRepository {
           await db.update(
             DatabaseTables.localSyncOutbox,
             {"SyncStatus": 3},
-            where: "EntityType = 'INVOICE' AND SyncStatus = 1",
+            where: activeCompanyId != null
+                ? "CompanyId = ? AND EntityType = 'INVOICE' AND SyncStatus = 1"
+                : "EntityType = 'INVOICE' AND SyncStatus = 1",
+            whereArgs: activeCompanyId != null ? [activeCompanyId] : null,
           );
         }
 

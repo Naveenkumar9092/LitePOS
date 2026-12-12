@@ -81,6 +81,8 @@ void main() {
         "bluetoothMacAddress": "00:11:22:33:44:55",
         "paperSize": 2,
         "characterColumns": 32,
+        "fontSize": "large",
+        "printDensity": 3,
         "autoCutReceipt": false,
         "openCashDrawer": false,
         "isDefault": false,
@@ -89,9 +91,15 @@ void main() {
       final model = PrinterConfigurationModel.fromJson(json);
       expect(model.connectionType, PrinterConnectionType.bluetooth);
       expect(model.bluetoothMacAddress, "00:11:22:33:44:55");
+      expect(model.is58mm, true);
+      expect(model.effectiveColumns, 32);
+      expect(model.fontSize, PrinterFontSize.large);
+      expect(model.printDensity, 3);
 
       final outJson = model.toJson();
       expect(outJson["connectionType"], 3);
+      expect(outJson["fontSize"], "large");
+      expect(outJson["printDensity"], 3);
     });
 
     test("PrinterConfigurationModel copyWith creates modified instance", () {

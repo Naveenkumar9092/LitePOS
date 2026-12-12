@@ -24,6 +24,7 @@ public class HardwareService : IHardwareService
     private readonly IValidator<CreatePrinterConfigurationDto> _createValidator;
     private readonly IValidator<UpdatePrinterConfigurationDto> _updateValidator;
     private readonly ILogger<HardwareService> _logger;
+    private readonly ISubscriptionService? _subscriptionService;
 
     private bool IsSAdmin => string.Equals(_currentUserService?.Role, RoleConstants.SAdmin, StringComparison.OrdinalIgnoreCase);
 
@@ -54,7 +55,8 @@ public class HardwareService : IHardwareService
         IValidator<CreatePrinterConfigurationDto> createValidator,
         IValidator<UpdatePrinterConfigurationDto> updateValidator,
         ILogger<HardwareService> logger,
-        ICurrentUserService? currentUserService = null)
+        ICurrentUserService? currentUserService = null,
+        ISubscriptionService? subscriptionService = null)
     {
         _printerRepository = printerRepository;
         _invoiceRepository = invoiceRepository;
@@ -66,6 +68,7 @@ public class HardwareService : IHardwareService
         _updateValidator = updateValidator;
         _logger = logger;
         _currentUserService = currentUserService;
+        _subscriptionService = subscriptionService;
     }
 
     public async Task<List<PrinterConfigurationDto>> GetPrintersAsync(CancellationToken cancellationToken = default)
@@ -157,8 +160,32 @@ public class HardwareService : IHardwareService
             throw new ValidationException(validation.Errors);
         }
 
-        var companyId = ResolveCompanyId() ?? 1;
+        var resolvedCompanyId = ResolveCompanyId();
+        if (_currentUserService?.IsAuthenticated == true && !IsSAdmin && (!resolvedCompanyId.HasValue || resolvedCompanyId.Value <= 0))
+        {
+            throw new UnauthorizedAccessException("Authenticated tenant context is required.");
+        }
+        var companyId = resolvedCompanyId ?? 1;
+        if (_subscriptionService != null)
+        {
+            var featureCheck = await _subscriptionService.EnsureFeatureEnabledAsync(companyId, "printer", cancellationToken);
+            if (!featureCheck.Success)
+            {
+                throw new InvalidOperationException(featureCheck.Message);
+            }
+        }
         var shopId = _currentUserService?.ShopId ?? 1;
+
+        var normalizedName = dto.PrinterName.Trim().ToLowerInvariant();
+        var duplicateExists = await _printerRepository.Query().AnyAsync(
+            p => p.IsActive &&
+                 p.CompanyId == companyId &&
+                 p.PrinterName.ToLower() == normalizedName,
+            cancellationToken);
+        if (duplicateExists)
+        {
+            throw new InvalidOperationException($"A printer configuration named '{dto.PrinterName}' already exists.");
+        }
 
         if (dto.IsDefault)
         {
@@ -186,6 +213,11 @@ public class HardwareService : IHardwareService
             PrintCopies = dto.PrintCopies,
             HeaderCustomText = dto.HeaderCustomText,
             FooterCustomText = dto.FooterCustomText,
+            PrinterModel = dto.PrinterModel,
+            FontSize = string.IsNullOrWhiteSpace(dto.FontSize) ? "normal" : dto.FontSize.Trim().ToLowerInvariant(),
+            PrintDensity = Math.Clamp(dto.PrintDensity ?? 2, 1, 3),
+            PrintAlignment = string.IsNullOrWhiteSpace(dto.PrintAlignment) ? "center" : dto.PrintAlignment.Trim().ToLowerInvariant(),
+            ReceiptDesignJson = dto.ReceiptDesign?.GetRawText(),
             IsDefault = dto.IsDefault,
             IsActive = true
         };
@@ -212,6 +244,27 @@ public class HardwareService : IHardwareService
             throw new KeyNotFoundException($"Printer configuration with ID #{id} not found.");
         }
 
+        if (_subscriptionService != null)
+        {
+            var featureCheck = await _subscriptionService.EnsureFeatureEnabledAsync(entity.CompanyId, "printer", cancellationToken);
+            if (!featureCheck.Success)
+            {
+                throw new InvalidOperationException(featureCheck.Message);
+            }
+        }
+
+        var normalizedName = dto.PrinterName.Trim().ToLowerInvariant();
+        var duplicateExists = await _printerRepository.Query().AnyAsync(
+            p => p.IsActive &&
+                 p.Id != id &&
+                 p.CompanyId == entity.CompanyId &&
+                 p.PrinterName.ToLower() == normalizedName,
+            cancellationToken);
+        if (duplicateExists)
+        {
+            throw new InvalidOperationException($"Another printer configuration named '{dto.PrinterName}' already exists.");
+        }
+
         if (dto.IsDefault && !entity.IsDefault)
         {
             await ClearDefaultPrintersAsync(entity.CompanyId, cancellationToken);
@@ -234,6 +287,11 @@ public class HardwareService : IHardwareService
         entity.PrintCopies = dto.PrintCopies;
         entity.HeaderCustomText = dto.HeaderCustomText;
         entity.FooterCustomText = dto.FooterCustomText;
+        entity.PrinterModel = dto.PrinterModel ?? entity.PrinterModel;
+        if (!string.IsNullOrWhiteSpace(dto.FontSize)) entity.FontSize = dto.FontSize.Trim().ToLowerInvariant();
+        if (dto.PrintDensity.HasValue) entity.PrintDensity = Math.Clamp(dto.PrintDensity.Value, 1, 3);
+        if (!string.IsNullOrWhiteSpace(dto.PrintAlignment)) entity.PrintAlignment = dto.PrintAlignment.Trim().ToLowerInvariant();
+        if (dto.ReceiptDesign.HasValue) entity.ReceiptDesignJson = dto.ReceiptDesign.Value.GetRawText();
         entity.IsDefault = dto.IsDefault;
         entity.IsActive = dto.IsActive;
 
@@ -610,6 +668,17 @@ public class HardwareService : IHardwareService
 
     private static PrinterConfigurationDto MapToDto(PrinterConfiguration p)
     {
+        System.Text.Json.JsonElement? parsedDesign = null;
+        if (!string.IsNullOrWhiteSpace(p.ReceiptDesignJson))
+        {
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(p.ReceiptDesignJson);
+                parsedDesign = doc.RootElement.Clone();
+            }
+            catch { /* Ignore invalid legacy JSON cleanly */ }
+        }
+
         return new PrinterConfigurationDto(
             p.Id,
             p.PrinterName,
@@ -628,7 +697,12 @@ public class HardwareService : IHardwareService
             p.HeaderCustomText,
             p.FooterCustomText,
             p.IsDefault,
-            p.IsActive);
+            p.IsActive,
+            p.PrinterModel,
+            p.FontSize,
+            p.PrintDensity,
+            p.PrintAlignment,
+            parsedDesign);
     }
 }
 

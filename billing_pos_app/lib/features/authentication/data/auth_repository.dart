@@ -52,16 +52,7 @@ class AuthRepository {
 
       if (response.success && response.data != null) {
         final authData = response.data!;
-        // Save tokens in secure storage & shared preferences
-        await _storageService.write(AppConstants.tokenKey, authData.accessToken);
-        await _storageService.write(AppConstants.refreshTokenKey, authData.refreshToken);
-        await _storageService.write("current_user_json", jsonEncode(authData.user.toJson()));
-        await _storageService.write("user_role", authData.user.roleName);
-
-        // Cache user to local SQLite for profile references
-        await _cacheUserToSqlite(authData.user);
-        await _handleMultiCompanyIsolation(authData.user);
-
+        await persistAuthenticatedSession(authData);
         return authData;
       } else {
         throw Exception(response.message.isNotEmpty ? response.message : "Invalid username or password.");
@@ -129,6 +120,15 @@ class AuthRepository {
     return null;
   }
 
+  Future<void> persistAuthenticatedSession(AuthResponseModel authData) async {
+    await _storageService.write(AppConstants.tokenKey, authData.accessToken);
+    await _storageService.write(AppConstants.refreshTokenKey, authData.refreshToken);
+    await _storageService.write("current_user_json", jsonEncode(authData.user.toJson()));
+    await _storageService.write("user_role", authData.user.roleName);
+    await _cacheUserToSqlite(authData.user);
+    await _handleMultiCompanyIsolation(authData.user);
+  }
+
   Future<void> logout() async {
     try {
       final token = await _storageService.read(AppConstants.tokenKey);
@@ -146,7 +146,7 @@ class AuthRepository {
       await _storageService.delete(AppConstants.refreshTokenKey);
       await _storageService.delete("current_user_json");
       await _storageService.delete("user_role");
-      await _storageService.delete("last_active_company_id");
+      // Intentionally preserve last_active_company_id so switching to another tenant on next login wipes prior tenant SQLite caches.
     }
   }
 
@@ -200,18 +200,70 @@ class AuthRepository {
     } catch (_) {}
   }
 
+  Future<int> countPendingSyncInvoicesForOtherTenants(int currentCompanyId) async {
+    try {
+      final db = await _db.database;
+      final result = Sqflite.firstIntValue(
+        await db.rawQuery(
+          "SELECT COUNT(*) FROM ${DatabaseTables.localInvoice} WHERE CompanyId != ? AND SyncStatus = 0 AND InvoiceStatus != 3",
+          [currentCompanyId],
+        ),
+      );
+      return result ?? 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   Future<void> _handleMultiCompanyIsolation(UserModel user) async {
     try {
       final lastCompanyIdStr = await _storageService.read("last_active_company_id");
       final currentCompanyId = user.companyId.toString();
 
       if (lastCompanyIdStr != null && lastCompanyIdStr != currentCompanyId && !user.isSAdmin) {
-        // Multi-tenant isolation: Wipe previous company's cached records so new store starts isolated
+        // Multi-tenant SQLite switch safety:
+        // 1. Wipe catalog / synced-only cache tables belonging to previous tenant.
+        // 2. NEVER delete pending unsynchronized offline invoices (SyncStatus = 0) or pending outbox events!
+        //    They remain safely isolated under CompanyId != currentCompanyId until the original tenant signs in to sync.
         final db = await _db.database;
-        await db.delete(DatabaseTables.localProduct);
-        await db.delete(DatabaseTables.localInvoiceDetail);
-        await db.delete(DatabaseTables.localInvoice);
-        await db.delete(DatabaseTables.localCustomer);
+        const catalogCacheTables = [
+          DatabaseTables.localCompany,
+          DatabaseTables.localShop,
+          DatabaseTables.localCategory,
+          DatabaseTables.localProduct,
+          DatabaseTables.localCustomer,
+          DatabaseTables.localTax,
+          DatabaseTables.localHsnSac,
+          DatabaseTables.localGstConfig,
+          DatabaseTables.localCreditNote,
+        ];
+        for (final table in catalogCacheTables) {
+          try {
+            await db.delete(table);
+          } catch (_) {}
+        }
+
+        // Remove only already-synced invoices & their child items/payments from previous tenants
+        await db.delete(
+          DatabaseTables.localInvoiceDetail,
+          where: "InvoiceId IN (SELECT InvoiceId FROM ${DatabaseTables.localInvoice} WHERE CompanyId != ? AND SyncStatus = 1)",
+          whereArgs: [user.companyId],
+        );
+        await db.delete(
+          DatabaseTables.localPayment,
+          where: "InvoiceId IN (SELECT InvoiceId FROM ${DatabaseTables.localInvoice} WHERE CompanyId != ? AND SyncStatus = 1)",
+          whereArgs: [user.companyId],
+        );
+        await db.delete(
+          DatabaseTables.localInvoice,
+          where: "CompanyId != ? AND SyncStatus = 1",
+          whereArgs: [user.companyId],
+        );
+        await db.delete(
+          DatabaseTables.localSyncOutbox,
+          where: "CompanyId != ? AND SyncStatus = 3",
+          whereArgs: [user.companyId],
+        );
       }
       await _storageService.write("last_active_company_id", currentCompanyId);
     } catch (_) {}

@@ -4,9 +4,11 @@ import "package:flutter_riverpod/flutter_riverpod.dart";
 import "package:billing_pos_app/core/constants/api_endpoints.dart";
 import "package:billing_pos_app/core/network/api_response.dart";
 import "package:billing_pos_app/core/network/dio_client.dart";
+import "package:billing_pos_app/core/network/network_exceptions.dart";
 import "package:billing_pos_app/core/storage/storage_service.dart";
 import "package:billing_pos_app/features/company/data/company_repository.dart";
 import "../models/printer_model.dart";
+import "../models/receipt_design_model.dart";
 import "../services/esc_pos_generator.dart";
 
 final hardwareRepositoryProvider = Provider<HardwareRepository>((ref) {
@@ -20,6 +22,29 @@ class HardwareRepository {
   final IStorageService? _storageService;
 
   HardwareRepository(this._dioClient, [this._storageService]);
+
+  Future<String> _resolveTenantScopeKey() async {
+    try {
+      final userJson = await _storageService?.read("current_user_json");
+      if (userJson != null && userJson.isNotEmpty) {
+        final map = jsonDecode(userJson);
+        if (map is Map<String, dynamic>) {
+          final cid = map["companyId"];
+          if (cid != null && cid.toString().isNotEmpty && cid.toString() != "0") {
+            return cid.toString();
+          }
+        }
+      }
+      final lastCid = await _storageService?.read("last_active_company_id");
+      if (lastCid != null && lastCid.isNotEmpty && lastCid != "null" && lastCid != "0") {
+        return lastCid;
+      }
+    } catch (_) {}
+    return "default";
+  }
+
+  Future<String> _printersCacheKey() async => "tenant_${await _resolveTenantScopeKey()}_cached_printers_list";
+  Future<String> _receiptDesignCacheKey() async => "tenant_${await _resolveTenantScopeKey()}_receipt_design_config";
 
   Future<ApiResponse<List<PrinterConfigurationModel>>> getPrinters() async {
     // 1. FAST LOCAL-FIRST: Load cached printers from storage immediately (< 1ms)
@@ -37,16 +62,106 @@ class HardwareRepository {
 
   Future<void> _syncRemotePrinters() async {
     try {
+      final existing = await _loadLocalPrinters();
+      final design = await loadReceiptDesign();
       final response = await _dioClient.get(ApiEndpoints.hardwarePrinters);
       if (response.success && response.data != null) {
-        final list = (response.data as List)
+        final remoteList = (response.data as List)
             .map((item) => PrinterConfigurationModel.fromJson(item as Map<String, dynamic>))
             .toList();
-        if (list.isNotEmpty) {
-          await _saveLocalPrinters(list);
+        if (remoteList.isNotEmpty) {
+          final syncedDesign = remoteList
+              .firstWhere((r) => r.isDefault, orElse: () => remoteList.first)
+              .receiptDesign;
+          await _storageService?.write(await _receiptDesignCacheKey(), jsonEncode(syncedDesign.toJson()));
+          // Merge local extended fields if server returned nulls
+          final merged = remoteList.map((r) {
+            final match = existing.where((e) =>
+                e.id == r.id ||
+                e.printerName.toLowerCase() == r.printerName.toLowerCase());
+            if (match.isNotEmpty) {
+              final local = match.first;
+              return r.copyWith(
+                printerModel: r.printerModel ?? local.printerModel,
+                printAlignment: r.printAlignment,
+                fontSize: r.fontSize,
+                printDensity: r.printDensity,
+                receiptDesign: r.receiptDesign,
+              );
+            }
+            return r.copyWith(receiptDesign: design);
+          }).toList();
+          await _saveLocalPrinters(merged);
         }
       }
     } catch (_) {}
+  }
+
+  Future<ReceiptDesignModel> loadReceiptDesign() async {
+    try {
+      final designKey = await _receiptDesignCacheKey();
+      final jsonStr = await _storageService?.read(designKey);
+      if (jsonStr != null && jsonStr.isNotEmpty) {
+        final decoded = jsonDecode(jsonStr);
+        if (decoded is Map<String, dynamic>) {
+          return ReceiptDesignModel.fromJson(decoded);
+        }
+      }
+    } catch (_) {}
+    final printers = await _loadLocalPrinters();
+    if (printers.isNotEmpty) {
+      final def = printers.firstWhere((p) => p.isDefault, orElse: () => printers.first);
+      return def.receiptDesign;
+    }
+    return const ReceiptDesignModel();
+  }
+
+  Future<void> saveReceiptDesign(ReceiptDesignModel design) async {
+    try {
+      final designKey = await _receiptDesignCacheKey();
+      await _storageService?.write(designKey, jsonEncode(design.toJson()));
+      final printers = await _loadLocalPrinters();
+      if (printers.isNotEmpty) {
+        final updated = printers.map((p) {
+          if (p.isDefault) {
+            return p.copyWith(
+              receiptDesign: design,
+              printLogo: design.showShopLogo,
+              printQrCode: design.showUpiQr,
+              footerCustomText: design.thankYouMessage,
+            );
+          }
+          return p;
+        }).toList();
+        await _saveLocalPrinters(updated);
+      }
+    } catch (_) {}
+  }
+
+  /// Saves or updates printer profile cleanly without duplicate configurations.
+  Future<ApiResponse<PrinterConfigurationModel>> saveOrUpdatePrinter(
+      PrinterConfigurationModel config) async {
+    await saveReceiptDesign(config.receiptDesign);
+    final existing = await _loadLocalPrinters();
+
+    PrinterConfigurationModel? match;
+    if (config.id > 0) {
+      for (final p in existing) {
+        if (p.id == config.id) {
+          match = p;
+          break;
+        }
+      }
+    }
+    match ??= existing.cast<PrinterConfigurationModel?>().firstWhere(
+          (p) => p != null && p.printerName.trim().toLowerCase() == config.printerName.trim().toLowerCase(),
+          orElse: () => null,
+        );
+
+    if (match != null) {
+      return updatePrinter(match.id, config.copyWith(id: match.id));
+    }
+    return createPrinter(config);
   }
 
   Future<ApiResponse<PrinterConfigurationModel?>> getDefaultPrinter() async {
@@ -61,6 +176,27 @@ class HardwareRepository {
     );
   }
 
+  bool _isClientAuthOrValidationError(Object error) {
+    if (error is NetworkException && error.statusCode != null) {
+      final code = error.statusCode!;
+      return code == 400 || code == 401 || code == 403 || code == 404 || code == 422;
+    }
+    return false;
+  }
+
+  PrinterConfigurationModel _mergeExtendedLocalFields(
+    PrinterConfigurationModel serverModel,
+    PrinterConfigurationModel localSource,
+  ) {
+    return serverModel.copyWith(
+      printerModel: localSource.printerModel ?? serverModel.printerModel,
+      printAlignment: localSource.printAlignment,
+      fontSize: localSource.fontSize,
+      printDensity: localSource.printDensity,
+      receiptDesign: localSource.receiptDesign,
+    );
+  }
+
   Future<ApiResponse<PrinterConfigurationModel>> createPrinter(PrinterConfigurationModel config) async {
     try {
       final response = await _dioClient.post(
@@ -68,17 +204,31 @@ class HardwareRepository {
         data: config.toJson(),
       );
       if (response.success && response.data != null) {
-        final model = PrinterConfigurationModel.fromJson(response.data as Map<String, dynamic>);
-        await _appendLocalPrinter(model);
+        final serverModel = PrinterConfigurationModel.fromJson(response.data as Map<String, dynamic>);
+        final merged = _mergeExtendedLocalFields(serverModel, config);
+        await _appendLocalPrinter(merged);
         return ApiResponse<PrinterConfigurationModel>(
           success: true,
           message: response.message,
-          data: model,
+          data: merged,
         );
       }
-    } catch (_) {}
+      if (!response.success && response.message.isNotEmpty) {
+        return ApiResponse<PrinterConfigurationModel>(
+          success: false,
+          message: response.message,
+        );
+      }
+    } catch (e) {
+      if (_isClientAuthOrValidationError(e)) {
+        return ApiResponse<PrinterConfigurationModel>(
+          success: false,
+          message: e.toString(),
+        );
+      }
+    }
 
-    // Offline save fallback
+    // Offline save fallback (network unreachable / timeout)
     final assignedId = DateTime.now().millisecondsSinceEpoch % 100000;
     final offlineModel = config.copyWith(id: assignedId);
     await _appendLocalPrinter(offlineModel);
@@ -96,15 +246,29 @@ class HardwareRepository {
         data: config.toJson(),
       );
       if (response.success && response.data != null) {
-        final model = PrinterConfigurationModel.fromJson(response.data as Map<String, dynamic>);
-        await _updateLocalPrinter(id, model);
+        final serverModel = PrinterConfigurationModel.fromJson(response.data as Map<String, dynamic>);
+        final merged = _mergeExtendedLocalFields(serverModel, config);
+        await _updateLocalPrinter(id, merged);
         return ApiResponse<PrinterConfigurationModel>(
           success: true,
           message: response.message,
-          data: model,
+          data: merged,
         );
       }
-    } catch (_) {}
+      if (!response.success && response.message.isNotEmpty) {
+        return ApiResponse<PrinterConfigurationModel>(
+          success: false,
+          message: response.message,
+        );
+      }
+    } catch (e) {
+      if (_isClientAuthOrValidationError(e)) {
+        return ApiResponse<PrinterConfigurationModel>(
+          success: false,
+          message: e.toString(),
+        );
+      }
+    }
 
     await _updateLocalPrinter(id, config);
     return ApiResponse<PrinterConfigurationModel>(
@@ -121,7 +285,14 @@ class HardwareRepository {
         await _deleteLocalPrinter(id);
         return ApiResponse<void>(success: true, message: "Printer deleted");
       }
-    } catch (_) {}
+      if (!response.success && response.message.isNotEmpty) {
+        return ApiResponse<void>(success: false, message: response.message);
+      }
+    } catch (e) {
+      if (_isClientAuthOrValidationError(e)) {
+        return ApiResponse<void>(success: false, message: e.toString());
+      }
+    }
 
     await _deleteLocalPrinter(id);
     return ApiResponse<void>(success: true, message: "Printer deleted locally");
@@ -133,13 +304,22 @@ class HardwareRepository {
       if (response.success && response.data != null) {
         final model = PrinterConfigurationModel.fromJson(response.data as Map<String, dynamic>);
         await _setDefaultLocalPrinter(id);
+        final updated = await _loadLocalPrinters();
+        final merged = updated.firstWhere((p) => p.id == id, orElse: () => model);
         return ApiResponse<PrinterConfigurationModel>(
           success: true,
           message: response.message,
-          data: model,
+          data: merged,
         );
       }
-    } catch (_) {}
+      if (!response.success && response.message.isNotEmpty) {
+        return ApiResponse<PrinterConfigurationModel>(success: false, message: response.message);
+      }
+    } catch (e) {
+      if (_isClientAuthOrValidationError(e)) {
+        return ApiResponse<PrinterConfigurationModel>(success: false, message: e.toString());
+      }
+    }
 
     final updated = await _setDefaultLocalPrinter(id);
     return ApiResponse<PrinterConfigurationModel>(
@@ -174,13 +354,13 @@ class HardwareRepository {
     final rawBytes = EscPosGenerator.buildTestReceipt(p);
     final preview = """
 ================================
-         TEST PRINT
-   PulsePOS / LitePOS System
+            LISTPOS
+           TEST PRINT
    Date: ${DateTime.now().toLocal().toString().split('.')[0]}
 --------------------------------
 Printer Name: ${p.printerName}
 Connection:   ${p.connectionType.name.toUpperCase()}
-Paper Size:   ${p.paperSize == PrinterPaperSize.mm58 ? '58mm' : '80mm'}
+Paper Width:  ${p.paperSize == PrinterPaperSize.mm58 ? '58mm (32 col)' : '80mm (48 col)'}
 Auto-Cut:     ${p.autoCutReceipt ? 'Enabled' : 'Disabled'}
 Cash Drawer:  ${p.openCashDrawer ? 'Enabled' : 'Disabled'}
 --------------------------------
@@ -254,7 +434,8 @@ Thermal Printer Working Properly!
 
   Future<List<PrinterConfigurationModel>> _loadLocalPrinters() async {
     try {
-      final jsonStr = await _storageService?.read("cached_printers_list");
+      final cacheKey = await _printersCacheKey();
+      final jsonStr = await _storageService?.read(cacheKey);
       if (jsonStr != null && jsonStr.isNotEmpty) {
         final decoded = jsonDecode(jsonStr) as List;
         final list = decoded.map((e) => PrinterConfigurationModel.fromJson(e as Map<String, dynamic>)).toList();
@@ -318,20 +499,29 @@ Thermal Printer Working Properly!
 
   Future<void> _saveLocalPrinters(List<PrinterConfigurationModel> list) async {
     try {
+      final cacheKey = await _printersCacheKey();
       final jsonStr = jsonEncode(list.map((e) => e.toJson()).toList());
-      await _storageService?.write("cached_printers_list", jsonStr);
+      await _storageService?.write(cacheKey, jsonStr);
     } catch (_) {}
   }
 
   Future<void> _appendLocalPrinter(PrinterConfigurationModel item) async {
     final list = await _loadLocalPrinters();
     final updated = List<PrinterConfigurationModel>.from(list);
+    // Avoid duplicates with the same printer name or same id
+    final dupIdx = updated.indexWhere((p) =>
+        p.id == item.id ||
+        p.printerName.trim().toLowerCase() == item.printerName.trim().toLowerCase());
     if (item.isDefault) {
       for (var i = 0; i < updated.length; i++) {
         updated[i] = updated[i].copyWith(isDefault: false);
       }
     }
-    updated.add(item);
+    if (dupIdx != -1) {
+      updated[dupIdx] = item;
+    } else {
+      updated.add(item);
+    }
     await _saveLocalPrinters(updated);
   }
 
@@ -339,13 +529,15 @@ Thermal Printer Working Properly!
     final list = await _loadLocalPrinters();
     final updated = List<PrinterConfigurationModel>.from(list);
     final idx = updated.indexWhere((p) => p.id == id);
-    if (idx != -1) {
-      if (item.isDefault) {
-        for (var i = 0; i < updated.length; i++) {
-          updated[i] = updated[i].copyWith(isDefault: false);
-        }
+    if (item.isDefault) {
+      for (var i = 0; i < updated.length; i++) {
+        updated[i] = updated[i].copyWith(isDefault: false);
       }
+    }
+    if (idx != -1) {
       updated[idx] = item;
+    } else {
+      updated.add(item);
     }
     await _saveLocalPrinters(updated);
   }

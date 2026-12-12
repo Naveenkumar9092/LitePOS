@@ -199,5 +199,51 @@ public class RbacAuthorizationTests : IClassFixture<WebApplicationFactory<Progra
         result.Message.Should().Contain("inactive");
     }
 
+    [Fact]
+    public async Task Scenario7_HardwareConfiguration_And_TestPrint_AdminOnly()
+    {
+        var client = _factory.CreateClient();
+        var sadminToken = GenerateJwtForRole(1, "sadmin", RoleConstants.SAdmin, companyId: 1, shopId: 1);
+        var adminToken = GenerateJwtForRole(2, "admin", RoleConstants.Admin, companyId: 1, shopId: 1);
+        var cashierToken = GenerateJwtForRole(10, "cashier1", RoleConstants.Cashier, companyId: 1, shopId: 1);
+
+        var createDto = new CreatePrinterConfigurationDto(
+            PrinterName: "Counter 58mm",
+            ConnectionType: PrinterConnectionType.Bluetooth,
+            IpAddress: null,
+            Port: 9100,
+            UsbDeviceName: null,
+            BluetoothMacAddress: "66:32:35:57:B0:8D",
+            PaperSize: PrinterPaperSize.Mm58,
+            CharacterColumns: 32,
+            AutoCutReceipt: true,
+            OpenCashDrawer: false,
+            PrintLogo: false,
+            PrintQrCode: true,
+            PrintCopies: 1,
+            HeaderCustomText: null,
+            FooterCustomText: null,
+            IsDefault: true);
+
+        // SAdmin denied write & test-print endpoints (403 Forbidden)
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", sadminToken);
+        (await client.PostAsJsonAsync("/api/v1/hardware/printers", createDto)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await client.PostAsync("/api/v1/hardware/printers/1/set-default", null)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await client.PostAsync("/api/v1/hardware/test-print", null)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await client.DeleteAsync("/api/v1/hardware/printers/1")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        // Cashier denied write & test-print endpoints (403 Forbidden), allowed GET printers for customer billing
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", cashierToken);
+        (await client.PostAsJsonAsync("/api/v1/hardware/printers", createDto)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await client.PostAsync("/api/v1/hardware/printers/1/set-default", null)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await client.PostAsync("/api/v1/hardware/test-print", null)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await client.DeleteAsync("/api/v1/hardware/printers/1")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await client.GetAsync("/api/v1/hardware/printers")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // Admin allowed test-print and printer configuration
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+        (await client.PostAsync("/api/v1/hardware/test-print", null)).StatusCode.Should().NotBe(HttpStatusCode.Forbidden);
+    }
+
     private static BillingPOSDbContext _db(BillingPOSDbContext db) => db;
 }

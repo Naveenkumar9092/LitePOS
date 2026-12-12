@@ -54,10 +54,14 @@ public class CurrentUserService : ICurrentUserService
     {
         get
         {
-            var companyIdClaim = User?.FindFirst("companyId")?.Value;
+            var companyIdClaim = User?.FindFirst("tenantId")?.Value ?? User?.FindFirst("companyId")?.Value;
             return long.TryParse(companyIdClaim, out var id) ? id : null;
         }
     }
+
+    public long? TenantId => CompanyId;
+
+    public bool IsSAdmin => string.Equals(Role, "SAdmin", StringComparison.OrdinalIgnoreCase);
 
     public string? DeviceId => _httpContextAccessor.HttpContext?.Request.Headers["X-Device-Id"].FirstOrDefault()
                                ?? User?.FindFirst("deviceId")?.Value;

@@ -51,13 +51,13 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
     }
 
     if (isSAdmin) {
+      if (location.startsWith("/sadmin/saas")) return 6;
       if (location.startsWith("/sadmin/monitoring")) return 1;
-      if (location.startsWith("/sadmin/platform")) return 6;
+      if (location.startsWith("/sadmin/platform")) return 5;
       if (location.startsWith("/sadmin")) return 0;
       if (location.startsWith("/users")) return 2;
       if (location.startsWith("/sync")) return 3;
-      if (location.startsWith("/hardware")) return 4;
-      if (location.startsWith("/notifications")) return 5;
+      if (location.startsWith("/notifications")) return 4;
       return 0;
     }
 
@@ -72,10 +72,10 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
     if (location.startsWith("/gst-settings")) return 6;
     if (location.startsWith("/customers")) return 7;
     if (location.startsWith("/reports")) return 8;
-    if (location.startsWith("/hardware")) return 9;
+    if (location.startsWith("/hardware") || location.startsWith("/settings/printer-settings")) return 9;
     if (location.startsWith("/notifications")) return 10;
     if (location.startsWith("/company")) return 11;
-    if (location.startsWith("/branches")) return 12;
+    if (location.startsWith("/settings/subscription") || location.startsWith("/onboarding")) return 12;
     return 0;
   }
 
@@ -119,13 +119,13 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
           context.go(RouteNames.sync);
           break;
         case 4:
-          context.go(RouteNames.hardware);
-          break;
-        case 5:
           context.go(RouteNames.notifications);
           break;
-        case 6:
+        case 5:
           context.go(RouteNames.sadminPlatform);
+          break;
+        case 6:
+          context.go(RouteNames.sadminSaas);
           break;
       }
       return;
@@ -160,7 +160,7 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
         context.go(RouteNames.reports);
         break;
       case 9:
-        context.go(RouteNames.hardware);
+        context.go(RouteNames.printerSettings);
         break;
       case 10:
         context.go(RouteNames.notifications);
@@ -169,7 +169,7 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
         context.go(RouteNames.companyProfile);
         break;
       case 12:
-        context.go(RouteNames.branches);
+        context.go(RouteNames.subscriptionBilling);
         break;
     }
   }
@@ -197,11 +197,6 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
         selectedIcon: Icons.sync_rounded,
       ),
       _NavItem(
-        label: "Hardware",
-        icon: Icons.print_outlined,
-        selectedIcon: Icons.print_rounded,
-      ),
-      _NavItem(
         label: "System Alerts",
         icon: Icons.notifications_active_outlined,
         selectedIcon: Icons.notifications_active_rounded,
@@ -210,6 +205,11 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
         label: "Apps & Companies",
         icon: Icons.apps_outlined,
         selectedIcon: Icons.apps_rounded,
+      ),
+      _NavItem(
+        label: "SaaS & Billing",
+        icon: Icons.workspace_premium_outlined,
+        selectedIcon: Icons.workspace_premium_rounded,
       ),
     ];
   }
@@ -263,7 +263,7 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
         selectedIcon: Icons.bar_chart_rounded,
       ),
       _NavItem(
-        label: "Hardware",
+        label: "Printer Settings",
         icon: Icons.print_outlined,
         selectedIcon: Icons.print_rounded,
       ),
@@ -278,9 +278,9 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
         selectedIcon: Icons.settings_rounded,
       ),
       _NavItem(
-        label: "Branches",
-        icon: Icons.storefront_outlined,
-        selectedIcon: Icons.storefront_rounded,
+        label: "Subscription",
+        icon: Icons.workspace_premium_outlined,
+        selectedIcon: Icons.workspace_premium_rounded,
       ),
     ];
   }
@@ -412,13 +412,64 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
                         itemBuilder: (context, index) {
                           final item = items[index];
                           final isSelected = index == selectedIndex;
-                          return _buildNavItem(
+                          final navWidget = _buildNavItem(
                             item: item,
                             isSelected: isSelected,
                             roleNeonColor: roleNeonColor,
                             isDark: isDark,
                             onTap: () => _onItemTapped(index, context, isCashier, isSAdmin),
                           );
+                          if (!isCashier && !isSAdmin && index == 9 && _isSidebarExpanded) {
+                            final currentLoc = GoRouterState.of(context).uri.toString();
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.only(left: 12, top: 6, bottom: 4),
+                                  child: Text(
+                                    "SETTINGS",
+                                    style: GoogleFonts.dmSans(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 0.8,
+                                      color: isDark ? Colors.white38 : AppColors.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                                navWidget,
+                                if (isSelected) ...[
+                                  const SizedBox(height: 4),
+                                  _buildSubNavItem(
+                                    label: "Printer Configuration",
+                                    icon: Icons.tune_rounded,
+                                    isSelected: currentLoc == RouteNames.printerSettings ||
+                                        currentLoc == RouteNames.printerConfiguration ||
+                                        currentLoc == RouteNames.hardware,
+                                    roleNeonColor: roleNeonColor,
+                                    isDark: isDark,
+                                    onTap: () => context.go(RouteNames.printerConfiguration),
+                                  ),
+                                  _buildSubNavItem(
+                                    label: "Receipt Design",
+                                    icon: Icons.design_services_outlined,
+                                    isSelected: currentLoc == RouteNames.receiptDesign,
+                                    roleNeonColor: roleNeonColor,
+                                    isDark: isDark,
+                                    onTap: () => context.go(RouteNames.receiptDesign),
+                                  ),
+                                  _buildSubNavItem(
+                                    label: "Test Print",
+                                    icon: Icons.print_outlined,
+                                    isSelected: currentLoc == RouteNames.printerTestPrint,
+                                    roleNeonColor: roleNeonColor,
+                                    isDark: isDark,
+                                    onTap: () => context.go(RouteNames.printerTestPrint),
+                                  ),
+                                ],
+                              ],
+                            );
+                          }
+                          return navWidget;
                         },
                       ),
                     ),
@@ -826,6 +877,61 @@ class _FoundationShellState extends ConsumerState<FoundationShell> {
     }
 
     return content;
+  }
+
+  Widget _buildSubNavItem({
+    required String label,
+    required IconData icon,
+    required bool isSelected,
+    required Color roleNeonColor,
+    required bool isDark,
+    required VoidCallback onTap,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 18, top: 2, bottom: 2),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: isSelected
+                ? roleNeonColor.withValues(alpha: isDark ? 0.18 : 0.10)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+            border: isSelected
+                ? Border.all(color: roleNeonColor.withValues(alpha: 0.25))
+                : null,
+          ),
+          child: Row(
+            children: [
+              Icon(
+                icon,
+                size: 15,
+                color: isSelected
+                    ? roleNeonColor
+                    : (isDark ? Colors.white60 : AppColors.textSecondary),
+              ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Text(
+                  label,
+                  style: GoogleFonts.dmSans(
+                    fontSize: 12.5,
+                    fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                    color: isSelected
+                        ? (isDark ? Colors.white : AppColors.primaryDark)
+                        : (isDark ? Colors.white70 : AppColors.textSecondary),
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _buildFooter(dynamic user, Color roleNeonColor, bool isDark) {

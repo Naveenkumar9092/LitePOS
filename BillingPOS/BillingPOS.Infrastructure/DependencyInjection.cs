@@ -4,6 +4,7 @@ using BillingPOS.Infrastructure.Persistence.SQLite;
 using BillingPOS.Infrastructure.Persistence.SQLServer;
 using BillingPOS.Infrastructure.Repositories;
 using BillingPOS.Infrastructure.Services;
+using BillingPOS.Infrastructure.Services.SaasGateways;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -94,6 +95,8 @@ public static class DependencyInjection
         services.AddScoped<IUnitOfWork, UnitOfWork>();
 
         services.AddScoped<IJwtTokenService, JwtTokenService>();
+        services.AddScoped<ISaasPaymentGateway, SandboxSaasPaymentGateway>();
+        services.AddScoped<ISaasPaymentGateway, RazorpaySaasPaymentGateway>();
 
         services.AddSingleton<IDateTimeService, DateTimeService>();
         services.AddScoped<ICurrentUserService, CurrentUserService>();

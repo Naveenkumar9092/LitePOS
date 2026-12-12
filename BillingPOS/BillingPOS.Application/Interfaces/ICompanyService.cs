@@ -12,5 +12,6 @@ public interface ICompanyService
     Task<ShopConfigurationDto> GetShopConfigurationAsync(CancellationToken cancellationToken = default);
     Task<ShopConfigurationDto> UpdateShopConfigurationAsync(UpdateShopConfigurationDto request, CancellationToken cancellationToken = default);
     Task<string> UploadLogoAsync(Stream fileStream, string fileName, string contentType, CancellationToken cancellationToken = default);
+    Task<TenantDataExportDto> ExportTenantDataAsync(CancellationToken cancellationToken = default);
 }
 

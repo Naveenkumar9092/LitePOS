@@ -11,9 +11,9 @@ public static class AuthenticationConfiguration
         IConfiguration configuration)
     {
         var secret = Environment.GetEnvironmentVariable("JWT_SECRET") ?? configuration["JwtSettings:Secret"];
-        if (string.IsNullOrWhiteSpace(secret))
+        if (string.IsNullOrWhiteSpace(secret) || secret.Length < 32)
         {
-            throw new InvalidOperationException("JwtSettings:Secret (or JWT_SECRET environment variable) must be configured.");
+            throw new InvalidOperationException("JwtSettings:Secret (or JWT_SECRET environment variable) must be at least 32 characters.");
         }
         var issuer = configuration["JwtSettings:Issuer"] ?? "LitePOS.Api";
         var audience = configuration["JwtSettings:Audience"] ?? "LitePOS.Client";

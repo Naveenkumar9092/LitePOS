@@ -112,6 +112,7 @@ public class NotificationService : INotificationService
         {
             var notConfiguredLog = new NotificationAuditLog
             {
+                CompanyId = invoice.CompanyId,
                 InvoiceId = invoice.Id,
                 InvoiceNumber = invoice.InvoiceNumber,
                 Channel = NotificationChannel.Email,
@@ -150,6 +151,7 @@ public class NotificationService : INotificationService
         var messageId = $"SMTP-{Guid.NewGuid():N}";
         var auditLog = new NotificationAuditLog
         {
+            CompanyId = invoice.CompanyId,
             InvoiceId = invoice.Id,
             InvoiceNumber = invoice.InvoiceNumber,
             Channel = NotificationChannel.Email,
@@ -219,6 +221,7 @@ public class NotificationService : INotificationService
         {
             var notConfiguredLog = new NotificationAuditLog
             {
+                CompanyId = invoice.CompanyId,
                 InvoiceId = invoice.Id,
                 InvoiceNumber = invoice.InvoiceNumber,
                 Channel = NotificationChannel.WhatsApp,
@@ -260,6 +263,7 @@ public class NotificationService : INotificationService
             var errBody = await waResponse.Content.ReadAsStringAsync(cancellationToken);
             var failLog = new NotificationAuditLog
             {
+                CompanyId = invoice.CompanyId,
                 InvoiceId = invoice.Id,
                 InvoiceNumber = invoice.InvoiceNumber,
                 Channel = NotificationChannel.WhatsApp,
@@ -288,6 +292,7 @@ public class NotificationService : INotificationService
         var messageId = $"WA-{Guid.NewGuid():N}";
         var auditLog = new NotificationAuditLog
         {
+            CompanyId = invoice.CompanyId,
             InvoiceId = invoice.Id,
             InvoiceNumber = invoice.InvoiceNumber,
             Channel = NotificationChannel.WhatsApp,

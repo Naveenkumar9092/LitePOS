@@ -7,7 +7,7 @@ import "offline_data_seeder.dart";
 
 class AppDatabase {
   static const String _databaseName = "litepos_local.db";
-  static const int _databaseVersion = 1;
+  static const int _databaseVersion = 2;
 
   Database? _database;
   Future<Database>? _initFuture;
@@ -78,10 +78,24 @@ class AppDatabase {
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
     );
-    try {
-      await db.execute("ALTER TABLE ${DatabaseTables.localUser} ADD COLUMN CompanyId INTEGER NOT NULL DEFAULT 1");
-    } catch (_) {}
+    await _ensureTenantColumns(db);
     return db;
+  }
+
+  Future<void> _ensureTenantColumns(Database db) async {
+    const tables = [
+      DatabaseTables.localUser,
+      DatabaseTables.localCategory,
+      DatabaseTables.localCustomer,
+      DatabaseTables.localOrder,
+      DatabaseTables.localPayment,
+      DatabaseTables.localSyncOutbox,
+    ];
+    for (final table in tables) {
+      try {
+        await db.execute("ALTER TABLE $table ADD COLUMN CompanyId INTEGER NOT NULL DEFAULT 1");
+      } catch (_) {}
+    }
   }
 
   Future<void> _onCreate(Database db, int version) async {
@@ -111,7 +125,9 @@ class AppDatabase {
   }
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
-    // Schema migration handling for future versions
+    if (oldVersion < 2) {
+      await _ensureTenantColumns(db);
+    }
   }
 
   Future<void> wipeAllData() async {

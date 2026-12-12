@@ -2,6 +2,7 @@ using BillingPOS.Application.DTOs;
 using BillingPOS.Application.Services;
 using BillingPOS.Domain.Constants;
 using BillingPOS.Domain.Entities;
+using BillingPOS.Domain.Enums;
 using BillingPOS.Domain.Interfaces;
 using BillingPOS.Infrastructure.Persistence.SQLServer;
 using BillingPOS.Infrastructure.Repositories;
@@ -64,8 +65,10 @@ public class Phase1TenantIsolationTests : IDisposable
         mock.SetupGet(x => x.IsAuthenticated).Returns(true);
         mock.SetupGet(x => x.UserId).Returns(userId);
         mock.SetupGet(x => x.CompanyId).Returns(companyId);
+        mock.SetupGet(x => x.TenantId).Returns(companyId > 0 ? companyId : (long?)null);
         mock.SetupGet(x => x.ShopId).Returns(shopId);
         mock.SetupGet(x => x.Role).Returns(role);
+        mock.SetupGet(x => x.IsSAdmin).Returns(string.Equals(role, RoleConstants.SAdmin, StringComparison.OrdinalIgnoreCase));
         mock.SetupGet(x => x.AppId).Returns(1);
         return mock.Object;
     }
@@ -226,6 +229,133 @@ public class Phase1TenantIsolationTests : IDisposable
 
         var crossDelete = await serviceCo1.DeletePrinterAsync(2);
         crossDelete.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task DbContext_GlobalQueryFilter_IsolatesTenants_AndFailsClosedWithoutTenantId()
+    {
+        var dbName = $"BillingPOS_GlobalFilter_{Guid.NewGuid()}";
+        var options = new DbContextOptionsBuilder<BillingPOSDbContext>()
+            .UseInMemoryDatabase(dbName)
+            .Options;
+
+        await using (var seedDb = new BillingPOSDbContext(options))
+        {
+            seedDb.Customers.AddRange(
+                new Customer { Id = 1, CompanyId = 1, CustomerName = "T1 Cust", MobileNumber = "9111111111", IsActive = true },
+                new Customer { Id = 2, CompanyId = 2, CustomerName = "T2 Cust", MobileNumber = "9222222222", IsActive = true }
+            );
+            seedDb.CashRegisters.AddRange(
+                new CashRegister { Id = 1, CompanyId = 1, ShopId = 1, CashierId = 10, CashierUsername = "c1", DeviceId = "D1", OpeningFloat = 500, IsOpen = true },
+                new CashRegister { Id = 2, CompanyId = 2, ShopId = 2, CashierId = 20, CashierUsername = "c2", DeviceId = "D2", OpeningFloat = 900, IsOpen = true }
+            );
+            await seedDb.SaveChangesAsync();
+        }
+
+        await using (var tenant1Db = new BillingPOSDbContext(options, MockDateTime(), MockUser(10, 1, 1, RoleConstants.Admin)))
+        {
+            var t1Customers = await tenant1Db.Customers.ToListAsync();
+            t1Customers.Should().ContainSingle(c => c.CustomerName == "T1 Cust");
+
+            var t1Registers = await tenant1Db.CashRegisters.ToListAsync();
+            t1Registers.Should().ContainSingle(r => r.OpeningFloat == 500);
+        }
+
+        await using (var missingTenantDb = new BillingPOSDbContext(options, MockDateTime(), MockUser(10, 0, 0, RoleConstants.Admin)))
+        {
+            (await missingTenantDb.Customers.ToListAsync()).Should().BeEmpty();
+            (await missingTenantDb.CashRegisters.ToListAsync()).Should().BeEmpty();
+        }
+
+        await using (var sadminDb = new BillingPOSDbContext(options, MockDateTime(), MockUser(1, 0, 0, RoleConstants.SAdmin)))
+        {
+            (await sadminDb.Customers.ToListAsync()).Should().HaveCount(2);
+            (await sadminDb.CashRegisters.ToListAsync()).Should().HaveCount(2);
+        }
+    }
+
+    [Fact]
+    public async Task SyncService_PushSyncBatch_PreventsCrossTenantCustomerIdAndScopesAuditLog()
+    {
+        var syncServiceCo2 = new SyncService(
+            new GenericRepository<Device, string>(_dbContext),
+            new GenericRepository<Invoice>(_dbContext),
+            new GenericRepository<Customer>(_dbContext),
+            new GenericRepository<Company>(_dbContext),
+            new GenericRepository<Category>(_dbContext),
+            new GenericRepository<Product>(_dbContext),
+            new GenericRepository<Tax>(_dbContext),
+            new GenericRepository<HsnSac>(_dbContext),
+            new GenericRepository<GstConfiguration>(_dbContext),
+            new GenericRepository<SyncAuditLog>(_dbContext),
+            new UnitOfWork(_dbContext),
+            MockUser(20, 2, 0, RoleConstants.Admin), // shopId omitted -> must resolve Beta Branch 1 (Id=2), never 1
+            MockDateTime(),
+            NullLogger<SyncService>.Instance);
+
+        var pushDto = new SyncPushRequestDto(
+            DeviceId: "TERM-BETA-01",
+            AppVersion: "1.0.0",
+            ClientSyncTimestampUtc: DateTime.UtcNow,
+            Customers: new List<SyncCustomerPushDto>(),
+            Invoices: new List<SyncInvoicePushDto>
+            {
+                new SyncInvoicePushDto(
+                    InvoiceGuid: Guid.NewGuid(),
+                    InvoiceNumber: "BETA-OFFLINE-001",
+                    CustomerId: 1, // Customer 1 belongs to Alpha Co (CompanyId = 1)!
+                    CustomerGuid: null,
+                    CashierId: 20,
+                    InvoiceDateUtc: DateTime.UtcNow,
+                    SubTotal: 100m,
+                    DiscountAmount: 0m,
+                    TaxableAmount: 100m,
+                    TaxAmount: 0m,
+                    GrandTotal: 100m,
+                    PaidAmount: 100m,
+                    BalanceAmount: 0m,
+                    PaymentStatus: PaymentStatus.Paid,
+                    InvoiceStatus: InvoiceStatus.Completed,
+                    Items: new List<SyncInvoiceItemPushDto>(),
+                    Payments: new List<SyncPaymentPushDto>())
+            });
+
+        var result = await syncServiceCo2.PushSyncBatchAsync(pushDto);
+        result.TotalProcessed.Should().Be(1);
+
+        var savedInvoice = await _dbContext.Invoices.FirstAsync(i => i.InvoiceNumber == "BETA-OFFLINE-001");
+        savedInvoice.CompanyId.Should().Be(2);
+        savedInvoice.ShopId.Should().Be(2);
+        savedInvoice.CustomerId.Should().BeNull(); // Cross-tenant customer ID stripped
+
+        var audit = await _dbContext.SyncAuditLogs.FirstAsync(a => a.DeviceId == "TERM-BETA-01");
+        audit.CompanyId.Should().Be(2);
+        audit.ShopId.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task CompanyService_UpdateCompanyStatusAsync_UpdatesTenantStatusAndInvalidatesCache()
+    {
+        var cache = new MemoryCache(new MemoryCacheOptions());
+        cache.Set("tenant_status_2", (true, TenantStatus.Active));
+
+        var companyService = new CompanyService(
+            new GenericRepository<Company>(_dbContext),
+            new GenericRepository<Shop>(_dbContext),
+            new UnitOfWork(_dbContext),
+            MockUser(1, 0, 0, RoleConstants.SAdmin),
+            ValidMock<CompanySetupRequestDto>(),
+            ValidMock<UpdateCompanyProfileDto>(),
+            ValidMock<UpdateShopConfigurationDto>(),
+            cache);
+
+        var updated = await companyService.UpdateCompanyStatusAsync(2, false);
+        updated.Should().BeTrue();
+
+        var betaCo = await _dbContext.Companies.FindAsync(2L);
+        betaCo!.IsActive.Should().BeFalse();
+        betaCo.TenantStatus.Should().Be(TenantStatus.Suspended);
+        cache.TryGetValue("tenant_status_2", out _).Should().BeFalse();
     }
 
     public void Dispose()

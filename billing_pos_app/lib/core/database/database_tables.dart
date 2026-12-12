@@ -94,6 +94,7 @@ class DatabaseTables {
     CREATE TABLE $localCategory (
       CategoryId INTEGER PRIMARY KEY,
       CategoryGuid TEXT NOT NULL UNIQUE,
+      CompanyId INTEGER NOT NULL DEFAULT 1,
       CategoryName TEXT NOT NULL,
       Description TEXT,
       CategoryImageStorageKey TEXT,
@@ -128,6 +129,7 @@ class DatabaseTables {
     CREATE TABLE $localCustomer (
       CustomerId INTEGER PRIMARY KEY AUTOINCREMENT,
       CustomerGuid TEXT NOT NULL UNIQUE,
+      CompanyId INTEGER NOT NULL DEFAULT 1,
       CustomerName TEXT NOT NULL,
       MobileNumber TEXT NOT NULL,
       WhatsAppNumber TEXT,
@@ -145,6 +147,7 @@ class DatabaseTables {
     CREATE TABLE $localOrder (
       OrderId INTEGER PRIMARY KEY AUTOINCREMENT,
       OrderGuid TEXT NOT NULL UNIQUE,
+      CompanyId INTEGER NOT NULL DEFAULT 1,
       OrderNumber TEXT NOT NULL,
       CustomerId INTEGER,
       OrderType INTEGER NOT NULL,
@@ -218,6 +221,7 @@ class DatabaseTables {
     CREATE TABLE $localPayment (
       PaymentId INTEGER PRIMARY KEY AUTOINCREMENT,
       PaymentGuid TEXT NOT NULL UNIQUE,
+      CompanyId INTEGER NOT NULL DEFAULT 1,
       InvoiceId INTEGER NOT NULL,
       PaymentModeId INTEGER NOT NULL,
       PaymentModeName TEXT NOT NULL,
@@ -298,6 +302,7 @@ class DatabaseTables {
     CREATE TABLE $localSyncOutbox (
       OutboxId INTEGER PRIMARY KEY AUTOINCREMENT,
       EventGuid TEXT NOT NULL UNIQUE,
+      CompanyId INTEGER NOT NULL DEFAULT 1,
       IdempotencyKey TEXT NOT NULL UNIQUE,
       EntityType TEXT NOT NULL,
       EntityGuid TEXT NOT NULL,

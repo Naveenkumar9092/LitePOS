@@ -3,6 +3,7 @@ namespace BillingPOS.Domain.Entities;
 public class CashRegister : BaseEntity<long>
 {
     public Guid SessionGuid { get; set; } = Guid.NewGuid();
+    public long CompanyId { get; set; } = 1;
     public long ShopId { get; set; } = 1;
     public long CashierId { get; set; } = 1;
     public string CashierUsername { get; set; } = "Cashier";

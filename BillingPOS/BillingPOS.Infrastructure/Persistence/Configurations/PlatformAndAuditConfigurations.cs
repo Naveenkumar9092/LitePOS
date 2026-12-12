@@ -52,6 +52,7 @@ public class NotificationAuditLogEntityConfiguration : IEntityTypeConfiguration<
         builder.Property(n => n.ExternalReferenceId).HasMaxLength(100);
         builder.Property(n => n.FailureReason).HasMaxLength(500);
 
+        builder.HasIndex(n => n.CompanyId);
         builder.HasIndex(n => n.InvoiceId);
         builder.HasIndex(n => n.SentAtUtc);
     }
@@ -86,6 +87,7 @@ public class SyncAuditLogEntityConfiguration : IEntityTypeConfiguration<SyncAudi
         builder.Property(s => s.DeviceId).IsRequired().HasMaxLength(50);
         builder.Property(s => s.SyncType).IsRequired().HasMaxLength(20);
 
+        builder.HasIndex(s => s.CompanyId);
         builder.HasIndex(s => s.DeviceId);
         builder.HasIndex(s => s.StartedAtUtc);
     }

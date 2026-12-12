@@ -1,6 +1,8 @@
 import "package:intl/intl.dart";
 import "package:billing_pos_app/features/billing/models/billing_invoice_model.dart";
 import "package:billing_pos_app/features/company/models/company_model.dart";
+import "package:billing_pos_app/features/hardware/models/printer_model.dart";
+import "package:billing_pos_app/features/hardware/models/receipt_design_model.dart";
 
 /// Pure Dart ISO/IEC 15417 Code 128 (Subset B) vector barcode generator.
 /// Generates crisp, scanner-readable SVG barcodes without external dependencies.
@@ -90,9 +92,9 @@ class Code128BarcodeGenerator {
   }
 }
 
-/// Reusable HTML + CSS generator for ListPos 3-inch (80mm) Thermal Receipts.
-/// Adheres strictly to the 80mm thermal printer standard (~72mm printable width)
-/// and all retail billing specifications.
+/// Reusable HTML + CSS generator for ListPos 58mm & 80mm Thermal Receipts.
+/// Dynamically formats printable width (50mm for 58mm roll, 72mm for 80mm roll),
+/// typography, alignment, and product tables based on printer configuration.
 class ThermalReceiptHtmlBuilder {
   static String escapeHtml(String text) {
     return text
@@ -103,7 +105,7 @@ class ThermalReceiptHtmlBuilder {
         .replaceAll("'", "&#39;");
   }
 
-  /// Builds a complete, standalone 80mm thermal receipt HTML document.
+  /// Backward-compatible 80mm entry point.
   static String build80mmReceiptHtml({
     required BillingInvoiceModel invoice,
     ShopModel? shop,
@@ -112,6 +114,43 @@ class ThermalReceiptHtmlBuilder {
     bool isIgst = false,
     String brandName = "ListPos",
   }) {
+    return buildReceiptHtml(
+      invoice: invoice,
+      shop: shop,
+      company: company,
+      upiId: upiId,
+      isIgst: isIgst,
+      brandName: brandName,
+      is58mmOverride: false,
+    );
+  }
+
+  /// Builds a dynamic 58mm or 80mm thermal receipt HTML document from [printer] configuration.
+  static String buildReceiptHtml({
+    required BillingInvoiceModel invoice,
+    PrinterConfigurationModel? printer,
+    ReceiptDesignModel? design,
+    ShopModel? shop,
+    CompanyProfileModel? company,
+    String? upiId,
+    bool isIgst = false,
+    String brandName = "ListPos",
+    bool? is58mmOverride,
+  }) {
+    final effectiveDesign = design ?? printer?.receiptDesign ?? const ReceiptDesignModel();
+    final bool is58mm = is58mmOverride ?? (printer?.is58mm ?? false);
+    final PrinterFontSize fontSizeSetting = printer?.fontSize ?? PrinterFontSize.normal;
+    final double baseFontPx = switch (fontSizeSetting) {
+      PrinterFontSize.small => is58mm ? 9.5 : 10.0,
+      PrinterFontSize.normal => is58mm ? 10.5 : 11.0,
+      PrinterFontSize.large => is58mm ? 11.5 : 12.0,
+    };
+    final String pageWidthCss = is58mm ? "58mm" : "80mm";
+    final String printWidthCss = is58mm ? "50mm" : "72mm";
+    final String screenWidthCss = is58mm ? "54mm" : "76mm";
+    final String screenPaddingCss = is58mm ? "3mm 2mm" : "5mm 3.5mm";
+    final String printPaddingCss = is58mm ? "1.5mm 1mm" : "2mm 0";
+
     // 1. Shop information resolution
     final effectiveShopName = (shop?.shopName.isNotEmpty ?? false)
         ? shop!.shopName
@@ -160,17 +199,35 @@ class ThermalReceiptHtmlBuilder {
     final payments = invoice.payments;
     final isSplitPayment = payments.length > 1;
     final defaultPaymentMode = payments.isNotEmpty ? payments.first.paymentModeName : "Cash";
+    final double changeAmount = invoice.paidAmount > invoice.grandTotal + 0.009
+        ? invoice.paidAmount - invoice.grandTotal
+        : 0.0;
 
-    // 6. Barcode generation
-    final barcodeSvg = Code128BarcodeGenerator.toSvg(invoice.invoiceNumber);
+    // 6. Barcode generation (constrained width for 58mm vs 80mm)
+    final barcodeSvg = Code128BarcodeGenerator.toSvg(
+      invoice.invoiceNumber,
+      height: is58mm ? 34.0 : 38.0,
+      moduleWidth: is58mm ? 1.0 : 1.35,
+    );
 
     // 7. UPI QR Code resolution (Display only when configured and available)
-    final effectiveUpi = upiId ?? (effectiveGstin.isNotEmpty ? null : null);
-    final bool showUpiQr = effectiveUpi != null && effectiveUpi.isNotEmpty && invoice.grandTotal > 0;
+    final effectiveUpi = upiId;
+    final bool showUpiQr = effectiveDesign.showUpiQr &&
+        (printer?.printQrCode ?? true) &&
+        effectiveUpi != null &&
+        effectiveUpi.isNotEmpty &&
+        invoice.grandTotal > 0;
 
     // 8. Custom Header / Footer messages
-    final customFooter = shop?.invoiceFooter?.trim();
+    final customHeader = printer?.headerCustomText?.trim();
+    final customFooter = (shop?.invoiceFooter?.trim().isNotEmpty ?? false)
+        ? shop!.invoiceFooter!.trim()
+        : (effectiveDesign.thankYouMessage.isNotEmpty
+            ? effectiveDesign.thankYouMessage.trim()
+            : printer?.footerCustomText?.trim());
     final website = company?.website?.trim();
+    final headerAlignCss = effectiveDesign.headerAlignment.value;
+    final footerAlignCss = effectiveDesign.footerAlignment.value;
 
     final buffer = StringBuffer();
     buffer.write("""
@@ -182,7 +239,7 @@ class ThermalReceiptHtmlBuilder {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <style>
     @page {
-      size: 80mm auto;
+      size: $pageWidthCss auto;
       margin: 0;
     }
     @media print {
@@ -197,10 +254,10 @@ class ThermalReceiptHtmlBuilder {
       .receipt-container {
         border: none !important;
         box-shadow: none !important;
-        width: 72mm !important;
-        max-width: 72mm !important;
+        width: $printWidthCss !important;
+        max-width: $printWidthCss !important;
         margin: 0 auto !important;
-        padding: 2mm 0 !important;
+        padding: $printPaddingCss !important;
       }
     }
     * {
@@ -210,7 +267,7 @@ class ThermalReceiptHtmlBuilder {
     }
     body {
       font-family: Arial, "Helvetica Neue", Helvetica, sans-serif;
-      font-size: 11px;
+      font-size: ${baseFontPx}px;
       line-height: 1.32;
       color: #000000;
       background-color: #e9ecef;
@@ -218,11 +275,11 @@ class ThermalReceiptHtmlBuilder {
       print-color-adjust: exact;
     }
     .receipt-container {
-      width: 76mm;
-      max-width: 80mm;
+      width: $screenWidthCss;
+      max-width: $pageWidthCss;
       margin: 12px auto;
       background: #ffffff;
-      padding: 5mm 3.5mm;
+      padding: $screenPaddingCss;
       box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
       border-radius: 4px;
     }
@@ -334,31 +391,60 @@ class ThermalReceiptHtmlBuilder {
       padding: 1px 0;
     }
 
-    /* Product Items Table (5 Columns: #, Item, Qty, Rate, Amount) */
+    /* Product Items Table (80mm 5-col & 58mm Stacked) */
     .items-table {
       width: 100%;
       border-collapse: collapse;
       margin: 5px 0;
-      font-size: 10px;
+      font-size: ${is58mm ? 9.5 : 10.0}px;
     }
     .items-table th {
       border-top: 1px dashed #000000;
       border-bottom: 1px dashed #000000;
-      padding: 3.5px 1px;
+      padding: 3px 1px;
       font-weight: 800;
-      font-size: 9.5px;
+      font-size: ${is58mm ? 9.0 : 9.5}px;
       text-transform: uppercase;
     }
     .items-table td {
-      padding: 3px 1px;
+      padding: 2.5px 1px;
       vertical-align: top;
       word-break: break-word;
     }
-    .col-sno { width: 7%; text-align: left; }
+    .col-sno { width: 7%; text-align: left; white-space: nowrap; }
     .col-item { width: 45%; text-align: left; }
-    .col-qty { width: 12%; text-align: right; }
-    .col-rate { width: 17%; text-align: right; }
-    .col-amt { width: 19%; text-align: right; }
+    .col-qty { width: 12%; text-align: right; white-space: nowrap; }
+    .col-rate { width: 17%; text-align: right; white-space: nowrap; }
+    .col-amt { width: 19%; text-align: right; white-space: nowrap; }
+    .item-58-row {
+      padding: 3px 0;
+      border-bottom: 1px dotted #bbbbbb;
+    }
+    .item-58-row:last-child {
+      border-bottom: none;
+    }
+    .item-58-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 6px;
+      font-weight: 700;
+    }
+    .item-58-name {
+      flex: 1;
+      word-break: break-word;
+    }
+    .item-58-qty {
+      white-space: nowrap;
+      text-align: right;
+    }
+    .item-58-sub {
+      display: flex;
+      justify-content: space-between;
+      font-size: ${is58mm ? 9.0 : 9.5}px;
+      color: #222222;
+      margin-top: 1px;
+    }
 
     /* Summary Totals */
     .summary-table {
@@ -418,7 +504,12 @@ class ThermalReceiptHtmlBuilder {
     }
     .barcode-svg-wrap {
       display: inline-block;
+      max-width: 100%;
       margin: 0 auto;
+    }
+    .barcode-svg-wrap svg {
+      max-width: 100%;
+      height: auto;
     }
     .barcode-caption {
       font-family: "Courier New", Courier, monospace;
@@ -467,47 +558,75 @@ class ThermalReceiptHtmlBuilder {
   <div class="receipt-container">
 
     <!-- 1. Header: ListPos Logo & Shop Information -->
-    <div class="brand-header">
+    <div style="text-align: $headerAlignCss;">
+""");
+
+    if (effectiveDesign.showListPosLogo) {
+      buffer.write("""
+    <div class="brand-header" style="text-align: $headerAlignCss;">
       <div class="brand-name">${escapeHtml(brandName.toUpperCase())}</div>
       <div class="brand-tag">&bull; SMART RETAIL POS &bull;</div>
     </div>
-
-    <div class="shop-header">
-      <div class="shop-name">${escapeHtml(effectiveShopName)}</div>
 """);
-
-    for (final line in addressParts) {
-      buffer.write('      <div class="shop-details">${escapeHtml(line)}</div>\n');
     }
 
-    if (effectiveContact.isNotEmpty) {
+    buffer.write('    <div class="shop-header" style="text-align: $headerAlignCss;">\n');
+    if (effectiveDesign.showShopName) {
+      buffer.write('      <div class="shop-name">${escapeHtml(effectiveShopName)}</div>\n');
+    }
+
+    if (effectiveDesign.showShopAddress) {
+      for (final line in addressParts) {
+        buffer.write('      <div class="shop-details">${escapeHtml(line)}</div>\n');
+      }
+    }
+
+    if (effectiveDesign.showPhoneNumber && effectiveContact.isNotEmpty) {
       buffer.write('      <div class="shop-details">Phone: ${escapeHtml(effectiveContact)}</div>\n');
     }
 
-    if (effectiveGstin.isNotEmpty) {
+    if (effectiveDesign.showGstin && effectiveGstin.isNotEmpty) {
       buffer.write('      <div class="shop-details font-bold">GSTIN: ${escapeHtml(effectiveGstin)}</div>\n');
     }
 
+    if (customHeader != null && customHeader.isNotEmpty) {
+      buffer.write('      <div class="shop-details">${escapeHtml(customHeader)}</div>\n');
+    }
+
     buffer.write("""
+    </div>
     </div>
 
     <div class="tax-badge">TAX INVOICE</div>
 
     <!-- 2. Invoice Information (Combined Date & Time) -->
     <table class="meta-table">
+""");
+
+    if (effectiveDesign.showBillNumber) {
+      buffer.write("""
       <tr>
         <td class="label">Bill No:</td>
         <td class="val">${escapeHtml(invoice.invoiceNumber)}</td>
       </tr>
+""");
+    }
+    if (effectiveDesign.showDateTime) {
+      buffer.write("""
       <tr>
         <td class="label">Date:</td>
         <td class="val">${escapeHtml(invoiceDateTime)}</td>
       </tr>
+""");
+    }
+    if (effectiveDesign.showCashierName) {
+      buffer.write("""
       <tr>
         <td class="label">Cashier:</td>
         <td class="val">${escapeHtml(invoice.cashierName.isNotEmpty ? invoice.cashierName : 'Counter')}</td>
       </tr>
 """);
+    }
 
     if (invoice.deviceId.isNotEmpty) {
       buffer.write("""
@@ -521,17 +640,24 @@ class ThermalReceiptHtmlBuilder {
     buffer.write("    </table>\n");
 
     // 3. Customer Information (Strictly Conditional)
-    if (isCustomerAvailable) {
+    final showCustomerBlock = isCustomerAvailable &&
+        (effectiveDesign.showCustomerName ||
+            (effectiveDesign.showCustomerMobile && rawCustomerMobile.isNotEmpty));
+    if (showCustomerBlock) {
       buffer.write("""
     <!-- 3. Customer Information -->
     <div class="customer-box">
       <table>
+""");
+      if (effectiveDesign.showCustomerName) {
+        buffer.write("""
         <tr>
           <td style="width: 30%; color: #333;">Customer:</td>
           <td style="width: 70%; font-weight: bold; text-align: right;">${escapeHtml(rawCustomerName)}</td>
         </tr>
 """);
-      if (rawCustomerMobile.isNotEmpty) {
+      }
+      if (effectiveDesign.showCustomerMobile && rawCustomerMobile.isNotEmpty) {
         buffer.write("""
         <tr>
           <td style="width: 30%; color: #333;">Mobile:</td>
@@ -545,56 +671,111 @@ class ThermalReceiptHtmlBuilder {
 """);
     }
 
-    // 4. Product Items Table (5 Columns: #, Item, Qty, Rate, Amount)
-    buffer.write("""
-    <!-- 4. Product Items Table -->
+    // 4. Product Items Table (Adapts between 58mm Stacked and 80mm 5-Column)
+    if (is58mm) {
+      buffer.write("""
+    <!-- 4. Product Items (58mm Compact Stacked Layout) -->
+    <div style="display:flex;justify-content:space-between;border-top:1px dashed #000;border-bottom:1px dashed #000;padding:3px 0;font-weight:800;font-size:9px;text-transform:uppercase;margin-top:4px;">
+      <span>${effectiveDesign.showItemName ? 'Item' : ''}</span>
+      <span>${effectiveDesign.showQuantity ? 'Qty' : ''}</span>
+    </div>
+    <div style="margin: 2px 0;">
+""");
+      int itemIdx = 1;
+      for (final item in invoice.items) {
+        final rawName = item.productNameSnapshot.isNotEmpty ? item.productNameSnapshot : "Item";
+        final displayName = effectiveDesign.showSerialNumber ? "$itemIdx. $rawName" : rawName;
+        final qty = item.quantity;
+        final rate = item.unitPrice.toStringAsFixed(2);
+        final amt = item.lineTotal.toStringAsFixed(2);
+        buffer.write('      <div class="item-58-row">\n');
+        if (effectiveDesign.showItemName || effectiveDesign.showQuantity) {
+          buffer.write("""
+        <div class="item-58-head">
+          <span class="item-58-name">${effectiveDesign.showItemName ? escapeHtml(displayName) : '#$itemIdx'}</span>
+          <span class="item-58-qty">${effectiveDesign.showQuantity ? qty : ''}</span>
+        </div>
+""");
+        }
+        if (effectiveDesign.showRate) {
+          buffer.write("""
+        <div class="item-58-sub">
+          <span>Rate:</span>
+          <span>Rs.$rate</span>
+        </div>
+""");
+        }
+        if (effectiveDesign.showAmount) {
+          buffer.write("""
+        <div class="item-58-sub font-bold">
+          <span>Amount:</span>
+          <span>Rs.$amt</span>
+        </div>
+""");
+        }
+        buffer.write('      </div>\n');
+        itemIdx++;
+      }
+      buffer.write("    </div>\n");
+    } else {
+      buffer.write("""
+    <!-- 4. Product Items Table (80mm 5-Column Layout) -->
     <table class="items-table">
       <thead>
         <tr>
-          <th class="col-sno">#</th>
-          <th class="col-item">Item</th>
-          <th class="col-qty">Qty</th>
-          <th class="col-rate">Rate</th>
-          <th class="col-amt">Amount</th>
+          <th class="col-sno">${effectiveDesign.showSerialNumber ? '#' : ''}</th>
+          <th class="col-item">${effectiveDesign.showItemName ? 'Item' : ''}</th>
+          <th class="col-qty">${effectiveDesign.showQuantity ? 'Qty' : ''}</th>
+          <th class="col-rate">${effectiveDesign.showRate ? 'Rate' : ''}</th>
+          <th class="col-amt">${effectiveDesign.showAmount ? 'Amount' : ''}</th>
         </tr>
       </thead>
       <tbody>
 """);
 
-    int itemIndex = 1;
-    for (final item in invoice.items) {
-      final name = item.productNameSnapshot.isNotEmpty ? item.productNameSnapshot : "Item";
-      final qty = item.quantity;
-      final rate = item.unitPrice.toStringAsFixed(2);
-      final amt = item.lineTotal.toStringAsFixed(2);
+      int itemIndex = 1;
+      for (final item in invoice.items) {
+        final name = item.productNameSnapshot.isNotEmpty ? item.productNameSnapshot : "Item";
+        final qty = item.quantity;
+        final rate = item.unitPrice.toStringAsFixed(2);
+        final amt = item.lineTotal.toStringAsFixed(2);
 
-      buffer.write("""
+        buffer.write("""
         <tr>
-          <td class="col-sno">$itemIndex</td>
-          <td class="col-item">${escapeHtml(name)}</td>
-          <td class="col-qty">$qty</td>
-          <td class="col-rate">$rate</td>
-          <td class="col-amt font-bold">$amt</td>
+          <td class="col-sno">${effectiveDesign.showSerialNumber ? '$itemIndex' : ''}</td>
+          <td class="col-item">${effectiveDesign.showItemName ? escapeHtml(name) : ''}</td>
+          <td class="col-qty">${effectiveDesign.showQuantity ? '$qty' : ''}</td>
+          <td class="col-rate">${effectiveDesign.showRate ? rate : ''}</td>
+          <td class="col-amt font-bold">${effectiveDesign.showAmount ? amt : ''}</td>
         </tr>
 """);
-      itemIndex++;
+        itemIndex++;
+      }
+
+      buffer.write("""
+      </tbody>
+    </table>
+""");
     }
 
     buffer.write("""
-      </tbody>
-    </table>
 
     <div class="divider-dashed"></div>
 
     <!-- 5. Billing Summary -->
     <table class="summary-table">
+""");
+
+    if (effectiveDesign.showSubtotal) {
+      buffer.write("""
       <tr>
         <td class="sum-lbl">Subtotal:</td>
         <td class="sum-val">&#8377;${invoice.subTotal.toStringAsFixed(2)}</td>
       </tr>
 """);
+    }
 
-    if (invoice.discountAmount > 0) {
+    if (effectiveDesign.showDiscount && invoice.discountAmount > 0) {
       buffer.write("""
       <tr>
         <td class="sum-lbl">Discount:</td>
@@ -603,79 +784,106 @@ class ThermalReceiptHtmlBuilder {
 """);
     }
 
-    buffer.write("""
+    if (effectiveDesign.showTaxableAmount) {
+      buffer.write("""
       <tr>
         <td class="sum-lbl">Taxable Amount:</td>
         <td class="sum-val">&#8377;${invoice.taxableAmount.toStringAsFixed(2)}</td>
       </tr>
 """);
+    }
 
     if (hasTax) {
       if (isIgst) {
-        buffer.write("""
+        if (effectiveDesign.showIgst) {
+          buffer.write("""
       <tr>
         <td class="sum-lbl">IGST:</td>
         <td class="sum-val">&#8377;${igstAmount.toStringAsFixed(2)}</td>
       </tr>
 """);
+        }
       } else {
-        buffer.write("""
+        if (effectiveDesign.showCgst) {
+          buffer.write("""
       <tr>
         <td class="sum-lbl">CGST:</td>
         <td class="sum-val">&#8377;${cgstAmount.toStringAsFixed(2)}</td>
       </tr>
+""");
+        }
+        if (effectiveDesign.showSgst) {
+          buffer.write("""
       <tr>
         <td class="sum-lbl">SGST:</td>
         <td class="sum-val">&#8377;${sgstAmount.toStringAsFixed(2)}</td>
       </tr>
 """);
+        }
       }
     }
 
-    buffer.write("""
-    </table>
+    buffer.write("    </table>\n");
 
+    if (effectiveDesign.showGrandTotal) {
+      buffer.write("""
     <!-- Highlighted Grand Total -->
     <div class="grand-total-row">
       <div class="grand-total-label">GRAND TOTAL:</div>
       <div class="grand-total-value">&#8377;${invoice.grandTotal.toStringAsFixed(2)}</div>
     </div>
+""");
+    }
 
+    buffer.write("""
     <!-- 6. Payment Information -->
     <table class="payment-table">
 """);
 
-    if (isSplitPayment) {
-      buffer.write("""
+    if (effectiveDesign.showPaymentMode) {
+      if (isSplitPayment) {
+        buffer.write("""
       <tr>
         <td colspan="2" class="font-bold" style="padding-bottom: 2px;">Split Settlement:</td>
       </tr>
 """);
-      for (final p in payments) {
-        buffer.write("""
+        for (final p in payments) {
+          buffer.write("""
       <tr>
         <td style="color: #333; padding-left: 6px;">${escapeHtml(p.paymentModeName)}:</td>
         <td style="text-align: right; font-weight: bold;">&#8377;${p.amount.toStringAsFixed(2)}</td>
       </tr>
 """);
-      }
-    } else {
-      buffer.write("""
+        }
+      } else {
+        buffer.write("""
       <tr>
         <td style="color: #333;">Payment Mode:</td>
         <td style="text-align: right; font-weight: bold;">${escapeHtml(defaultPaymentMode)}</td>
       </tr>
 """);
+      }
     }
 
-    buffer.write("""
+    if (effectiveDesign.showPaidAmount) {
+      buffer.write("""
       <tr>
         <td style="color: #333;">Paid Amount:</td>
         <td style="text-align: right; font-weight: bold;">&#8377;${invoice.paidAmount.toStringAsFixed(2)}</td>
       </tr>
 """);
+    }
 
-    if (invoice.balanceAmount > 0) {
+    if (effectiveDesign.showBalanceOrChange && changeAmount > 0) {
+      buffer.write("""
+      <tr>
+        <td style="color: #333;">Change:</td>
+        <td style="text-align: right; font-weight: bold;">&#8377;${changeAmount.toStringAsFixed(2)}</td>
+      </tr>
+""");
+    }
+
+    if (effectiveDesign.showBalanceOrChange && invoice.balanceAmount > 0) {
       buffer.write("""
       <tr>
         <td style="color: #333;">Balance Due:</td>
@@ -689,16 +897,18 @@ class ThermalReceiptHtmlBuilder {
 """);
 
     // Dynamic Barcode
-    if (barcodeSvg.isNotEmpty) {
+    if (effectiveDesign.showBarcode && barcodeSvg.isNotEmpty) {
       buffer.write("""
     <!-- 7. Dynamic Barcode Reference -->
     <div class="barcode-section">
       <div class="barcode-svg-wrap">
         $barcodeSvg
       </div>
-      <div class="barcode-caption">${escapeHtml(invoice.invoiceNumber)}</div>
-    </div>
 """);
+      if (effectiveDesign.showInvoiceNumberBelowBarcode) {
+        buffer.write('      <div class="barcode-caption">${escapeHtml(invoice.invoiceNumber)}</div>\n');
+      }
+      buffer.write("    </div>\n");
     }
 
     // Dynamic UPI QR Code (Only if configured and available)
@@ -714,16 +924,23 @@ class ThermalReceiptHtmlBuilder {
     }
 
     // 8. Footer
-    buffer.write("""
-    <div class="divider-dashed"></div>
-
-    <div class="receipt-footer">
+    buffer.write('    <div class="divider-dashed"></div>\n');
+    buffer.write('    <div class="receipt-footer" style="text-align: $footerAlignCss;">\n');
+    if (effectiveDesign.showThankYouMessage) {
+      if (customFooter != null && customFooter.isNotEmpty) {
+        final footerLines = customFooter.split("\n").where((l) => l.trim().isNotEmpty).toList();
+        if (footerLines.isNotEmpty) {
+          buffer.write('      <div class="footer-thanks">${escapeHtml(footerLines.first)}</div>\n');
+          for (int i = 1; i < footerLines.length; i++) {
+            buffer.write('      <div class="footer-visit">${escapeHtml(footerLines[i])}</div>\n');
+          }
+        }
+      } else {
+        buffer.write("""
       <div class="footer-thanks">Thank You!</div>
       <div class="footer-visit">Visit Again!</div>
 """);
-
-    if (customFooter != null && customFooter.isNotEmpty) {
-      buffer.write('      <div class="footer-sub">${escapeHtml(customFooter)}</div>\n');
+      }
     }
 
     if (website != null && website.isNotEmpty) {

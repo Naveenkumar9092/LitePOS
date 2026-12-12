@@ -52,6 +52,9 @@ public class ReportService : IReportService
         }
         else
         {
+            if (_currentUserService?.IsAuthenticated == true && (!_currentUserService.CompanyId.HasValue || _currentUserService.CompanyId.Value <= 0))
+                return query.Where(_ => false);
+
             if (_currentUserService?.CompanyId.HasValue == true)
                 query = query.Where(i => i.CompanyId == _currentUserService.CompanyId.Value);
 
@@ -78,8 +81,11 @@ public class ReportService : IReportService
         }
         else
         {
+            if (_currentUserService?.IsAuthenticated == true && (!_currentUserService.CompanyId.HasValue || _currentUserService.CompanyId.Value <= 0))
+                return query.Where(_ => false);
+
             if (_currentUserService?.CompanyId.HasValue == true)
-                query = query.Where(r => r.Invoice != null && r.Invoice.CompanyId == _currentUserService.CompanyId.Value);
+                query = query.Where(r => r.CompanyId == _currentUserService.CompanyId.Value || (r.Invoice != null && r.Invoice.CompanyId == _currentUserService.CompanyId.Value));
 
             if (role == RoleConstants.Cashier && _currentUserService?.ShopId.HasValue == true)
                 query = query.Where(r => r.Invoice != null && r.Invoice.ShopId == _currentUserService.ShopId.Value);

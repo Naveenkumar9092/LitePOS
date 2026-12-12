@@ -37,6 +37,9 @@ public class CashRegisterConfiguration : IEntityTypeConfiguration<CashRegister>
 
         builder.Property(c => c.ClosingNotes)
             .HasMaxLength(500);
+
+        builder.HasIndex(c => c.CompanyId);
+        builder.HasIndex(c => c.ShopId);
     }
 }
 
@@ -62,6 +65,8 @@ public class RefundConfiguration : IEntityTypeConfiguration<Refund>
         builder.Property(r => r.ProcessedBy)
             .IsRequired()
             .HasMaxLength(100);
+
+        builder.HasIndex(r => r.CompanyId);
 
         builder.HasOne(r => r.Invoice)
             .WithMany()

@@ -1,3 +1,4 @@
+import "dart:convert";
 import "package:flutter_test/flutter_test.dart";
 import "package:intl/intl.dart";
 import "package:billing_pos_app/features/billing/models/billing_invoice_model.dart";
@@ -393,6 +394,211 @@ void main() {
       // Standard PDF header '%PDF-'
       final header = String.fromCharCodes(pdfBytes.sublist(0, 5));
       expect(header, equals("%PDF-"));
+    });
+  });
+
+  group("Scenario 7 – 58mm (32-Column) vs 80mm (48-Column) Dynamic Printing", () {
+    const ls58Printer = PrinterConfigurationModel(
+      id: 1,
+      printerName: "LS (PMN-1.5-EC2518)",
+      connectionType: PrinterConnectionType.bluetooth,
+      bluetoothMacAddress: "66:32:35:57:B0:8D",
+      paperSize: PrinterPaperSize.mm58,
+      characterColumns: 32,
+      fontSize: PrinterFontSize.normal,
+      printDensity: 2,
+      autoCutReceipt: true,
+      openCashDrawer: false,
+    );
+
+    const counter80Printer = PrinterConfigurationModel(
+      id: 2,
+      printerName: "Counter Thermal 80mm",
+      connectionType: PrinterConnectionType.network,
+      ipAddress: "192.168.1.100",
+      paperSize: PrinterPaperSize.mm80,
+      characterColumns: 48,
+      fontSize: PrinterFontSize.normal,
+      printDensity: 2,
+      autoCutReceipt: true,
+      openCashDrawer: true,
+    );
+
+    test("58mm ESC/POS receipt uses 32-column layout with stacked product lines, wrapping, and right-aligned currency", () {
+      final bytes = EscPosGenerator.buildInvoiceReceipt(
+        config: ls58Printer,
+        shopName: "LitePOS Main Store",
+        invoiceNumber: "INV-20261212-0002",
+        cashierName: "Anupriya",
+        customerName: "",
+        customerMobile: "",
+        items: [
+          {
+            "productName": "Coffee",
+            "quantity": 1,
+            "unitPrice": 169.49,
+            "lineTotal": 200.00,
+          },
+          {
+            "productName": "Premium Filter Coffee Special Roasted Blend 500g",
+            "quantity": 2,
+            "unitPrice": 250.00,
+            "lineTotal": 500.00,
+          },
+        ],
+        subTotal: 669.49,
+        discountAmount: 0.0,
+        taxableAmount: 669.49,
+        taxAmount: 30.51,
+        grandTotal: 700.00,
+        paymentMode: "Cash",
+        paidAmount: 700.00,
+      );
+
+      final text = latin1.decode(bytes, allowInvalid: true);
+      expect(text, contains("LISTPOS"));
+      expect(text, contains("LitePOS Main Store"));
+      expect(text, contains("TAX INVOICE"));
+      expect(text, contains("Bill No: INV-20261212-0002"));
+      expect(text, contains("Cashier: Anupriya"));
+      expect(text.contains("Customer:"), isFalse);
+      expect(text, contains("Coffee"));
+      expect(text, contains("Rate:"));
+      expect(text, contains("Rs.169.49"));
+      expect(text, contains("Amount:"));
+      expect(text, contains("Rs.200.00"));
+      expect(text, contains("Premium Filter Coffee"));
+      expect(text, contains("Subtotal:"));
+      expect(text, contains("CGST:"));
+      expect(text, contains("SGST:"));
+      expect(text, contains("GRAND TOTAL:"));
+      expect(text, contains("Rs.700.00"));
+      expect(text, contains("Payment Mode:"));
+      expect(text, contains("Cash"));
+      expect(text, contains("Thank You!"));
+      expect(text, contains("Visit Again!"));
+
+      // Barcode module width clamped to 1 (0x1D 0x77 0x01) for 58mm 384-dot width
+      bool hasWidth1 = false;
+      for (int i = 0; i < bytes.length - 2; i++) {
+        if (bytes[i] == 0x1D && bytes[i + 1] == 0x77 && bytes[i + 2] == 0x01) {
+          hasWidth1 = true;
+          break;
+        }
+      }
+      expect(hasWidth1, isTrue);
+
+      // Divider length must match 32 columns (not 48)
+      expect(text, contains("-" * 32));
+      expect(text.contains("-" * 48), isFalse);
+    });
+
+    test("58mm ESC/POS hides tax when Non-GST and prints Split Payments & Change", () {
+      final bytes = EscPosGenerator.buildInvoiceReceipt(
+        config: ls58Printer,
+        shopName: "LitePOS Main Store",
+        invoiceNumber: "INV-20261212-0009",
+        cashierName: "Anupriya",
+        customerName: "Ramesh",
+        customerMobile: "9876543210",
+        items: [
+          {"productName": "Tea", "quantity": 1, "unitPrice": 20.0, "lineTotal": 20.0},
+        ],
+        subTotal: 20.0,
+        discountAmount: 0.0,
+        taxableAmount: 20.0,
+        taxAmount: 0.0,
+        grandTotal: 20.0,
+        paymentMode: "Split",
+        splitPayments: [
+          {"mode": "Cash", "amount": 10.0},
+          {"mode": "UPI", "amount": 10.0},
+        ],
+        paidAmount: 50.0,
+      );
+
+      final text = latin1.decode(bytes, allowInvalid: true);
+      expect(text, contains("Customer: Ramesh"));
+      expect(text, contains("Mobile: 9876543210"));
+      expect(text.contains("CGST:"), isFalse);
+      expect(text.contains("SGST:"), isFalse);
+      expect(text, contains("Split Payments:"));
+      expect(text, contains("Cash:"));
+      expect(text, contains("UPI:"));
+      expect(text, contains("Change:"));
+      expect(text, contains("Rs.30.00"));
+    });
+
+    test("80mm ESC/POS uses 48-column divider and wraps long product names cleanly", () {
+      final bytes = EscPosGenerator.buildInvoiceReceipt(
+        config: counter80Printer,
+        shopName: "LitePOS Main Store",
+        invoiceNumber: "INV-20261212-0003",
+        cashierName: "Anupriya",
+        customerName: "",
+        customerMobile: "",
+        items: [
+          {
+            "productName": "Special South Indian Filter Coffee Large Cup",
+            "quantity": 1,
+            "unitPrice": 169.49,
+            "lineTotal": 200.00,
+          },
+        ],
+        subTotal: 169.49,
+        discountAmount: 0.0,
+        taxableAmount: 169.49,
+        taxAmount: 30.51,
+        grandTotal: 200.00,
+        paymentMode: "UPI",
+      );
+
+      final text = latin1.decode(bytes, allowInvalid: true);
+      expect(text, contains("-" * 48));
+      expect(text, contains("#  Item"));
+      expect(text, contains("Special South"));
+      expect(text, contains("Large Cup"));
+      expect(text, contains("169.49"));
+      expect(text, contains("200.00"));
+    });
+
+    test("HTML receipt adapts dynamically between 58mm and 80mm based on printer configuration", () {
+      final invoice = createMockInvoice(
+        invoiceNumber: "INV-20261212-0002",
+        customerName: null,
+        customerMobile: null,
+      );
+
+      final html58 = ThermalReceiptHtmlBuilder.buildReceiptHtml(
+        invoice: invoice,
+        printer: ls58Printer,
+      );
+      expect(html58, contains("size: 58mm auto"));
+      expect(html58, contains("width: 50mm !important"));
+      expect(html58, contains("item-58-row"));
+      expect(html58, contains("Rate:"));
+      expect(html58, contains("Amount:"));
+      expect(html58.contains("Customer:"), isFalse);
+
+      final html80 = ThermalReceiptHtmlBuilder.buildReceiptHtml(
+        invoice: invoice,
+        printer: counter80Printer,
+      );
+      expect(html80, contains("size: 80mm auto"));
+      expect(html80, contains("width: 72mm !important"));
+      expect(html80, contains("items-table"));
+      expect(html80, contains("col-amt"));
+    });
+
+    test("SoftcopyService generates valid 58mm thermal PDF bytes for stacked layout", () async {
+      final invoice = createMockInvoice(invoiceNumber: "INV-20261212-0002");
+      final pdf58 = await SoftcopyService.instance.generateThermalReceiptPdf(
+        invoice,
+        is58mm: true,
+      );
+
+      expect(pdf58.isNotEmpty, isTrue);
+      expect(String.fromCharCodes(pdf58.sublist(0, 5)), equals("%PDF-"));
     });
   });
 }

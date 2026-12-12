@@ -63,6 +63,8 @@ builder.Services.AddCustomAuthentication(builder.Configuration);
 builder.Services.AddCustomApiVersioning();
 builder.Services.AddCustomSwagger();
 builder.Services.AddCustomRateLimiting();
+builder.Services.AddDistributedMemoryCache();
+builder.Services.AddSingleton<IAppEnvironment, HostAppEnvironment>();
 builder.Services.AddHostedService<PlatformBackgroundJobService>();
 builder.Services.AddResponseCompression(options =>
 {
@@ -123,9 +125,9 @@ app.UseMiddleware<GlobalExceptionMiddleware>();
 app.UseMiddleware<RequestLoggingMiddleware>();
 app.UseRateLimiter();
 
-var enableSwagger = app.Environment.IsDevelopment() 
-    || app.Environment.IsEnvironment("Staging") 
-    || builder.Configuration.GetValue<bool>("EnableSwagger", true);
+var enableSwagger = !app.Environment.IsProduction()
+    ? builder.Configuration.GetValue<bool>("EnableSwagger", true)
+    : builder.Configuration.GetValue<bool>("EnableSwagger", false);
 
 if (enableSwagger)
 {
@@ -154,6 +156,7 @@ app.UseStaticFiles(new StaticFileOptions
 });
 
 app.UseAuthentication();
+app.UseMiddleware<TenantResolutionMiddleware>();
 app.UseAuthorization();
 
 app.MapControllers();

@@ -1,5 +1,6 @@
 using BillingPOS.Application.DTOs;
 using BillingPOS.Application.Interfaces;
+using BillingPOS.Domain.Constants;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -65,7 +66,7 @@ public class CustomersController : ControllerBase
     /// Creates a new customer profile.
     /// </summary>
     [HttpPost]
-    [Authorize(Roles = "SAdmin,Admin,Cashier")]
+    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Cashier}")]
     [ProducesResponseType(typeof(ApiResponse<CustomerDto>), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CreateCustomer([FromBody] CreateCustomerDto dto, CancellationToken cancellationToken)
@@ -90,7 +91,7 @@ public class CustomersController : ControllerBase
     /// Updates customer profile details.
     /// </summary>
     [HttpPut("{id:long}")]
-    [Authorize(Roles = "SAdmin,Admin")]
+    [Authorize(Roles = RoleConstants.Admin)]
     [ProducesResponseType(typeof(ApiResponse<CustomerDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status404NotFound)]

@@ -26,6 +26,7 @@ public class UserService : IUserService
     private readonly IValidator<CreateUserDto> _createValidator;
     private readonly IValidator<UpdateUserDto> _updateValidator;
     private readonly ISAdminMonitoringService? _monitoringService;
+    private readonly ISubscriptionService? _subscriptionService;
 
     public UserService(
         IRepository<User> userRepository,
@@ -40,7 +41,8 @@ public class UserService : IUserService
         ICurrentUserService currentUserService,
         IValidator<CreateUserDto> createValidator,
         IValidator<UpdateUserDto> updateValidator,
-        ISAdminMonitoringService? monitoringService = null)
+        ISAdminMonitoringService? monitoringService = null,
+        ISubscriptionService? subscriptionService = null)
     {
         _userRepository = userRepository;
         _roleRepository = roleRepository;
@@ -55,6 +57,7 @@ public class UserService : IUserService
         _createValidator = createValidator;
         _updateValidator = updateValidator;
         _monitoringService = monitoringService;
+        _subscriptionService = subscriptionService;
     }
 
     public async Task<ApiResponse<UserDto>> CreateUserAsync(
@@ -204,6 +207,18 @@ public class UserService : IUserService
                     return ApiResponse<UserDto>.Fail("Specified branch/shop does not belong to the target company.");
                 }
             }
+
+            // Enforce SaaS configurable MaxCashierUsers limit when adding Cashiers
+            if (_subscriptionService != null &&
+                targetCompanyId.HasValue &&
+                string.Equals(role.Name, RoleConstants.Cashier, StringComparison.OrdinalIgnoreCase))
+            {
+                var seatCheck = await _subscriptionService.EnsureCanAddCashierAsync(targetCompanyId.Value, cancellationToken);
+                if (!seatCheck.Success)
+                {
+                    return ApiResponse<UserDto>.Fail(seatCheck.Message);
+                }
+            }
         }
 
         var user = new User
@@ -334,7 +349,9 @@ public class UserService : IUserService
             .Include(u => u.Shop)
             .FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
 
-        if (user == null || (_currentUserService.Role != RoleConstants.SAdmin && _currentUserService.CompanyId.HasValue && user.CompanyId != _currentUserService.CompanyId.Value))
+        if (user == null ||
+            (_currentUserService.Role != RoleConstants.SAdmin &&
+             (_currentUserService.IsAuthenticated && (!_currentUserService.CompanyId.HasValue || user.CompanyId != _currentUserService.CompanyId.Value))))
         {
             return ApiResponse<UserDto>.Fail("User not found.");
         }
@@ -374,7 +391,9 @@ public class UserService : IUserService
             .Include(u => u.Shop)
             .FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
 
-        if (user == null || (_currentUserService.Role != RoleConstants.SAdmin && _currentUserService.CompanyId.HasValue && user.CompanyId != _currentUserService.CompanyId.Value))
+        if (user == null ||
+            (_currentUserService.Role != RoleConstants.SAdmin &&
+             (_currentUserService.IsAuthenticated && (!_currentUserService.CompanyId.HasValue || user.CompanyId != _currentUserService.CompanyId.Value))))
         {
             return ApiResponse<UserDto>.Fail("User not found.");
         }
@@ -457,7 +476,9 @@ public class UserService : IUserService
             .Include(u => u.Role)
             .FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
 
-        if (user == null || (_currentUserService.Role != RoleConstants.SAdmin && _currentUserService.CompanyId.HasValue && user.CompanyId != _currentUserService.CompanyId.Value))
+        if (user == null ||
+            (_currentUserService.Role != RoleConstants.SAdmin &&
+             (_currentUserService.IsAuthenticated && (!_currentUserService.CompanyId.HasValue || user.CompanyId != _currentUserService.CompanyId.Value))))
         {
             return ApiResponse<bool>.Fail("User not found.");
         }

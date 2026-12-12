@@ -7,6 +7,7 @@ import "package:billing_pos_app/core/database/app_database.dart";
 import "package:billing_pos_app/core/database/database_tables.dart";
 import "package:billing_pos_app/core/network/dio_client.dart";
 import "package:billing_pos_app/core/storage/storage_service.dart";
+import "../../saas/services/offline_subscription_guard.dart";
 import "../models/billing_invoice_model.dart";
 import "../models/cart_item_model.dart";
 
@@ -16,6 +17,20 @@ class BillingRepository {
   final IStorageService? _storageService;
 
   BillingRepository(this._dioClient, this._db, [this._storageService]);
+
+  Future<int> _resolveCurrentCompanyId() async {
+    if (_storageService != null) {
+      try {
+        final rawUser = await _storageService.read("current_user_json");
+        if (rawUser != null && rawUser.isNotEmpty) {
+          final map = jsonDecode(rawUser) as Map<String, dynamic>;
+          final cid = (map["companyId"] as num?)?.toInt();
+          if (cid != null && cid > 0) return cid;
+        }
+      } catch (_) {}
+    }
+    return 1;
+  }
 
   /// Offline-First: Stores in Local SQLite first (< 5ms), returns immediately to UI,
   /// then triggers background cloud sync asynchronously without slowing down checkout.
@@ -29,6 +44,23 @@ class BillingRepository {
     String? transactionReference,
     List<SplitPaymentEntry>? splitPayments,
   }) async {
+    // Enforce offline subscription & grace policy before writing offline checkout
+    final guard = OfflineSubscriptionGuard(_storageService);
+    int resolvedCompanyId = 1;
+    if (_storageService != null) {
+      try {
+        final rawUser = await _storageService.read("current_user_json");
+        if (rawUser != null && rawUser.isNotEmpty) {
+          final map = jsonDecode(rawUser) as Map<String, dynamic>;
+          resolvedCompanyId = (map["companyId"] as num?)?.toInt() ?? 1;
+        }
+      } catch (_) {}
+    }
+    final gate = await guard.checkOfflineBillingAllowed(resolvedCompanyId);
+    if (!gate.allowed) {
+      throw Exception(gate.reason ?? "Subscription expired. Connect online to renew.");
+    }
+
     // 1. Instantly write to Local DB (0 UI wait time, POS is blazing fast)
     final localInvoice = await _createOfflineInvoice(
       customerId: customerId,
@@ -133,13 +165,15 @@ class BillingRepository {
     }
   }
 
-  /// Batch sync all pending local invoices to cloud
+  /// Batch sync all pending local invoices for the active tenant to cloud
   Future<int> syncPendingInvoices() async {
     try {
       final db = await _db.database;
+      final companyId = await _resolveCurrentCompanyId();
       final unsynced = await db.query(
         DatabaseTables.localInvoice,
-        where: "SyncStatus = 0 AND InvoiceStatus != 3",
+        where: "CompanyId = ? AND SyncStatus = 0 AND InvoiceStatus != 3",
+        whereArgs: [companyId],
       );
 
       if (unsynced.isEmpty) return 0;
@@ -285,11 +319,13 @@ class BillingRepository {
   }
 
   Future<List<BillingInvoiceModel>> getHeldBills() async {
-    // 1. FAST LOCAL-FIRST: Read held bills from local SQLite immediately (< 1ms)
+    // 1. FAST LOCAL-FIRST: Read held bills for the active tenant from local SQLite
     final db = await _db.database;
+    final companyId = await _resolveCurrentCompanyId();
     final rows = await db.query(
       DatabaseTables.localInvoice,
-      where: "InvoiceStatus = 3",
+      where: "CompanyId = ? AND InvoiceStatus = 3",
+      whereArgs: [companyId],
       orderBy: "CreatedAtUTC DESC",
     );
 
@@ -372,12 +408,13 @@ class BillingRepository {
   }
 
   Future<BillingInvoiceModel?> getInvoiceById(int invoiceId) async {
-    // 1. FAST LOCAL-FIRST: Load from local SQLite immediately
+    // 1. FAST LOCAL-FIRST: Load from local SQLite scoped to active tenant
     final db = await _db.database;
+    final companyId = await _resolveCurrentCompanyId();
     final rows = await db.query(
       DatabaseTables.localInvoice,
-      where: "InvoiceId = ?",
-      whereArgs: [invoiceId],
+      where: "InvoiceId = ? AND CompanyId = ?",
+      whereArgs: [invoiceId, companyId],
     );
 
     if (rows.isNotEmpty) {
@@ -416,11 +453,12 @@ class BillingRepository {
     int limit = 30,
     String? searchQuery,
   }) async {
-    // 1. FAST LOCAL-FIRST: Read from local SQLite immediately (< 1ms)
+    // 1. FAST LOCAL-FIRST: Read from local SQLite scoped to active tenant (< 1ms)
     final db = await _db.database;
+    final companyId = await _resolveCurrentCompanyId();
 
-    String whereClause = "InvoiceStatus != 3"; // Exclude held bills
-    List<dynamic> whereArgs = [];
+    String whereClause = "CompanyId = ? AND InvoiceStatus != 3"; // Exclude held bills & other tenants
+    List<dynamic> whereArgs = [companyId];
 
     if (searchQuery != null && searchQuery.trim().isNotEmpty) {
       final query = "%${searchQuery.trim()}%";
@@ -597,23 +635,6 @@ class BillingRepository {
     List<SplitPaymentEntry>? splitPayments,
     bool isHeld = false,
   }) async {
-    final db = await _db.database;
-    final now = DateTime.now().toUtc();
-    final count = Sqflite.firstIntValue(await db.rawQuery("SELECT COUNT(*) FROM ${DatabaseTables.localInvoice}")) ?? 0;
-    final prefix = isHeld ? "HOLD" : "INV";
-    final invoiceNumber = "$prefix-${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}-${(count + 1).toString().padLeft(4, '0')}";
-    final invoiceGuid = const Uuid().v4();
-
-    double subTotal = 0.0;
-    double totalTax = 0.0;
-    for (final it in items) {
-      subTotal += it.subTotal;
-      totalTax += it.taxAmount;
-    }
-    final taxable = (subTotal - discountAmount) > 0 ? (subTotal - discountAmount) : 0.0;
-    final grandTotal = taxable + totalTax;
-    final balance = (grandTotal - paidAmount) > 0 ? (grandTotal - paidAmount) : 0.0;
-
     int companyId = 1;
     int shopId = 1;
     int cashierId = 1;
@@ -635,6 +656,29 @@ class BillingRepository {
         }
       } catch (_) {}
     }
+
+    final db = await _db.database;
+    final now = DateTime.now().toUtc();
+    final count = Sqflite.firstIntValue(
+          await db.rawQuery(
+            "SELECT COUNT(*) FROM ${DatabaseTables.localInvoice} WHERE CompanyId = ?",
+            [companyId],
+          ),
+        ) ??
+        0;
+    final prefix = isHeld ? "HOLD" : "INV";
+    final invoiceNumber = "$prefix-${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}-${(count + 1).toString().padLeft(4, '0')}";
+    final invoiceGuid = const Uuid().v4();
+
+    double subTotal = 0.0;
+    double totalTax = 0.0;
+    for (final it in items) {
+      subTotal += it.subTotal;
+      totalTax += it.taxAmount;
+    }
+    final taxable = (subTotal - discountAmount) > 0 ? (subTotal - discountAmount) : 0.0;
+    final grandTotal = taxable + totalTax;
+    final balance = (grandTotal - paidAmount) > 0 ? (grandTotal - paidAmount) : 0.0;
 
     final invoiceMap = {
       "InvoiceGuid": invoiceGuid,
@@ -708,6 +752,7 @@ class BillingRepository {
         final modeName = leg.paymentModeName;
         final payMap = {
           "PaymentGuid": paymentGuid,
+          "CompanyId": companyId,
           "InvoiceId": invoiceId,
           "PaymentModeId": leg.paymentMode,
           "PaymentModeName": modeName,
@@ -738,6 +783,7 @@ class BillingRepository {
           DatabaseTables.localSyncOutbox,
           {
             "EventGuid": const Uuid().v4(),
+            "CompanyId": companyId,
             "IdempotencyKey": invoiceGuid,
             "EntityType": "INVOICE",
             "EntityGuid": invoiceGuid,

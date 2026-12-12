@@ -303,6 +303,21 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     isLoading: authState.isLoading,
                     onPressed: authState.isLoading ? null : _handleLogin,
                   ),
+                  const SizedBox(height: 14),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      TextButton(
+                        onPressed: () => context.go(RouteNames.register),
+                        child: const Text("Start 14-Day Free Trial"),
+                      ),
+                      const Text("•", style: TextStyle(color: AppColors.textSecondary)),
+                      TextButton(
+                        onPressed: () => context.go(RouteNames.landing),
+                        child: const Text("Visit Website & Plans"),
+                      ),
+                    ],
+                  ),
                 ],
               ),
             ),

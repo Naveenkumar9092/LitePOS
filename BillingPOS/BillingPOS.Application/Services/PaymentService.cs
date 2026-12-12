@@ -289,6 +289,7 @@ public class PaymentService : IPaymentService
             var refund = new Refund
             {
                 RefundGuid = Guid.NewGuid(),
+                CompanyId = invoice.CompanyId,
                 InvoiceId = invoice.Id,
                 PaymentId = dto.PaymentId,
                 Amount = dto.Amount,
@@ -353,9 +354,16 @@ public class PaymentService : IPaymentService
                 .ThenInclude(i => i.Customer)
                 .AsNoTracking();
 
-            if (_currentUserService.Role != RoleConstants.SAdmin && _currentUserService.CompanyId.HasValue)
+            if (_currentUserService.Role != RoleConstants.SAdmin)
             {
-                query = query.Where(p => p.Invoice.CompanyId == _currentUserService.CompanyId.Value);
+                if (_currentUserService.IsAuthenticated && (!_currentUserService.CompanyId.HasValue || _currentUserService.CompanyId.Value <= 0))
+                {
+                    return ApiResponse<PagedPaymentsResultDto>.FailureResult("Authenticated tenant context is required.");
+                }
+                if (_currentUserService.CompanyId.HasValue)
+                {
+                    query = query.Where(p => p.Invoice.CompanyId == _currentUserService.CompanyId.Value);
+                }
             }
             if (_currentUserService.Role == RoleConstants.Cashier && _currentUserService.ShopId.HasValue)
             {
@@ -460,9 +468,16 @@ public class PaymentService : IPaymentService
                 .Include(p => p.Invoice)
                 .Where(p => p.CreatedAtUtc >= targetDate && p.CreatedAtUtc < nextDate);
 
-            if (_currentUserService.Role != RoleConstants.SAdmin && _currentUserService.CompanyId.HasValue)
+            if (_currentUserService.Role != RoleConstants.SAdmin)
             {
-                paymentsQuery = paymentsQuery.Where(p => p.Invoice.CompanyId == _currentUserService.CompanyId.Value);
+                if (_currentUserService.IsAuthenticated && (!_currentUserService.CompanyId.HasValue || _currentUserService.CompanyId.Value <= 0))
+                {
+                    return ApiResponse<PaymentReconciliationDto>.FailureResult("Authenticated tenant context is required.");
+                }
+                if (_currentUserService.CompanyId.HasValue)
+                {
+                    paymentsQuery = paymentsQuery.Where(p => p.Invoice.CompanyId == _currentUserService.CompanyId.Value);
+                }
             }
             if (_currentUserService.Role == RoleConstants.Cashier && _currentUserService.ShopId.HasValue)
             {
@@ -478,10 +493,15 @@ public class PaymentService : IPaymentService
             var netCollected = cashCollected + upiCollected + cardCollected - totalRefunds;
             var totalTransactions = payments.Count(p => p.Amount > 0);
 
-            // Active or latest register session scoped to branch
+            // Active or latest register session scoped to tenant & branch
             var sessionQuery = _cashRegisterRepository.Query()
                 .Where(c => c.OpeningTimeUtc >= targetDate && c.OpeningTimeUtc < nextDate);
 
+            if (_currentUserService.Role != RoleConstants.SAdmin && _currentUserService.CompanyId.HasValue)
+            {
+                var cid = _currentUserService.CompanyId.Value;
+                sessionQuery = sessionQuery.Where(c => c.CompanyId == cid);
+            }
             if (_currentUserService.ShopId.HasValue && _currentUserService.ShopId.Value > 0)
             {
                 var sid = _currentUserService.ShopId.Value;
@@ -535,10 +555,15 @@ public class PaymentService : IPaymentService
                 return ApiResponse<CashRegisterSessionDto>.FailureResult("Validation failed.", errors);
             }
 
+            var companyId = _currentUserService.CompanyId ?? 0;
             var shopId = _currentUserService.ShopId ?? 0;
             long cashierId;
             if (_currentUserService.IsAuthenticated)
             {
+                if (companyId <= 0)
+                {
+                    return ApiResponse<CashRegisterSessionDto>.FailureResult("Authenticated tenant context is required to open a cash register.");
+                }
                 if (shopId <= 0)
                 {
                     return ApiResponse<CashRegisterSessionDto>.FailureResult("Authenticated branch context is required to open a cash register.");
@@ -551,12 +576,13 @@ public class PaymentService : IPaymentService
             }
             else
             {
+                if (companyId <= 0) companyId = 1;
                 if (shopId <= 0) shopId = 1;
                 cashierId = _currentUserService.UserId ?? 1;
             }
 
             var openSession = await _cashRegisterRepository.Query()
-                .FirstOrDefaultAsync(c => c.IsOpen && c.ShopId == shopId, cancellationToken);
+                .FirstOrDefaultAsync(c => c.IsOpen && c.CompanyId == companyId && c.ShopId == shopId, cancellationToken);
 
             if (openSession != null)
             {
@@ -569,6 +595,7 @@ public class PaymentService : IPaymentService
             var register = new CashRegister
             {
                 SessionGuid = Guid.NewGuid(),
+                CompanyId = companyId,
                 ShopId = shopId,
                 CashierId = cashierId,
                 CashierUsername = cashierUsername,

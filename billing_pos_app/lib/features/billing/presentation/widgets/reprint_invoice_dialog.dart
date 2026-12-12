@@ -12,6 +12,7 @@ import "package:billing_pos_app/features/billing/presentation/billing_state.dart
 import "package:billing_pos_app/shared/widgets/app_loader.dart";
 import "package:billing_pos_app/shared/widgets/app_toast.dart";
 import "package:billing_pos_app/features/hardware/presentation/hardware_state.dart";
+import "package:billing_pos_app/features/hardware/services/web_hardware_printer.dart";
 import "receipt_preview_dialog.dart";
 
 class ReprintInvoiceDialog extends ConsumerStatefulWidget {
@@ -78,15 +79,36 @@ class _ReprintInvoiceDialogState extends ConsumerState<ReprintInvoiceDialog> {
 
   Future<void> _quickThermalPrint(BillingInvoiceModel invoice) async {
     try {
-      if (kIsWeb) {
-        final receiptPdf = await SoftcopyService.instance.generateThermalReceiptPdf(invoice, is58mm: false);
+      if (kIsWeb && !(await hasGrantedWebSerialPort())) {
+        final hwState = ref.read(hardwareNotifierProvider);
+        final activePrinter = hwState.defaultPrinter ??
+            (hwState.printers.isNotEmpty ? hwState.printers.first : null);
+        final is58mm = activePrinter?.is58mm ?? false;
+        final comp = hwState.companyProfile;
+        final addr = [
+          comp?.shop?.addressLine1,
+          comp?.shop?.city,
+          comp?.shop?.pincode,
+        ].where((e) => e != null && e.trim().isNotEmpty).join(", ");
+        final contact = (comp?.shop?.contactNumber.isNotEmpty ?? false)
+            ? comp!.shop!.contactNumber
+            : comp?.mobileNumber;
+        final receiptPdf = await SoftcopyService.instance.generateThermalReceiptPdf(
+          invoice,
+          is58mm: is58mm,
+          design: hwState.receiptDesign,
+          shopAddress: addr.isNotEmpty ? addr : null,
+          contactPhone: contact,
+          gstin: comp?.gstin,
+          customFooter: activePrinter?.footerCustomText,
+        );
         if (mounted) {
           await SoftcopyService.instance.previewOrPrintPdf(
             context: context,
             pdfBytes: receiptPdf,
             title: "Receipt_${invoice.invoiceNumber}",
             fileName: "Receipt_${invoice.invoiceNumber}.pdf",
-            pageFormat: PdfPageFormat.roll80,
+            pageFormat: is58mm ? PdfPageFormat.roll57 : PdfPageFormat.roll80,
           );
         }
         return;
@@ -97,7 +119,8 @@ class _ReprintInvoiceDialogState extends ConsumerState<ReprintInvoiceDialog> {
         if (ok) {
           AppToast.showSuccess(context, "Receipt #${invoice.invoiceNumber} printed successfully!");
         } else {
-          AppToast.showWarning(context, "Bluetooth print failed. Verify printer 'LS' is ON.");
+          final err = ref.read(hardwareNotifierProvider).errorMessage;
+          AppToast.showWarning(context, err ?? "Bluetooth/Serial print failed. Verify printer 'LS' is ON.");
         }
       }
     } catch (e) {

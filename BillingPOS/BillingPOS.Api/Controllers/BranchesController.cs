@@ -41,7 +41,7 @@ public class BranchesController : BaseApiController
     }
 
     [HttpPost]
-    [Authorize(Roles = $"{RoleConstants.SAdmin},{RoleConstants.Admin}")]
+    [Authorize(Roles = RoleConstants.SAdmin)]
     [ProducesResponseType(typeof(ApiResponse<BranchDto>), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CreateBranch([FromBody] CreateBranchDto dto, CancellationToken cancellationToken)

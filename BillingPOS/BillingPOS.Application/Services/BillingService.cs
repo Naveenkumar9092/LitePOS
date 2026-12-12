@@ -27,6 +27,7 @@ public class BillingService : IBillingService
     private readonly IValidator<HoldBillDto> _holdBillValidator;
     private readonly IValidator<CancelBillDto> _cancelBillValidator;
     private readonly ILogger<BillingService> _logger;
+    private readonly ISubscriptionService? _subscriptionService;
 
     public BillingService(
         IRepository<Invoice> invoiceRepository,
@@ -43,7 +44,8 @@ public class BillingService : IBillingService
         IValidator<CreateInvoiceDto> createInvoiceValidator,
         IValidator<HoldBillDto> holdBillValidator,
         IValidator<CancelBillDto> cancelBillValidator,
-        ILogger<BillingService> logger)
+        ILogger<BillingService> logger,
+        ISubscriptionService? subscriptionService = null)
     {
         _invoiceRepository = invoiceRepository;
         _invoiceItemRepository = invoiceItemRepository;
@@ -60,6 +62,7 @@ public class BillingService : IBillingService
         _holdBillValidator = holdBillValidator;
         _cancelBillValidator = cancelBillValidator;
         _logger = logger;
+        _subscriptionService = subscriptionService;
     }
 
     public async Task<ApiResponse<InvoiceDto>> CreateInvoiceAsync(CreateInvoiceDto dto, CancellationToken cancellationToken = default)
@@ -73,13 +76,25 @@ public class BillingService : IBillingService
                 return ApiResponse<InvoiceDto>.FailureResult("Validation failed.", errors);
             }
 
-            // Multi-Tenant Company & Shop resolution
+            // Multi-Tenant Company & Shop resolution (fail-closed for authenticated requests)
+            if (_currentUserService.IsAuthenticated && (!_currentUserService.CompanyId.HasValue || _currentUserService.CompanyId.Value <= 0))
+            {
+                return ApiResponse<InvoiceDto>.FailureResult("Authenticated tenant context is required.");
+            }
             long targetCompanyId = _currentUserService.CompanyId ?? 1;
-            var company = await _companyRepository.GetByIdAsync(targetCompanyId, cancellationToken)
-                ?? await _companyRepository.Query().FirstOrDefaultAsync(cancellationToken);
+            var company = await _companyRepository.GetByIdAsync(targetCompanyId, cancellationToken);
             if (company == null)
             {
                 return ApiResponse<InvoiceDto>.FailureResult("Shop setup is required before creating invoices.");
+            }
+
+            if (_subscriptionService != null)
+            {
+                var billingAccess = await _subscriptionService.EnsureFeatureEnabledAsync(company.Id, "billing", cancellationToken);
+                if (!billingAccess.Success)
+                {
+                    return ApiResponse<InvoiceDto>.FailureResult(billingAccess.Message);
+                }
             }
 
             Shop? shop = null;
@@ -89,8 +104,8 @@ public class BillingService : IBillingService
                     s => s.Id == _currentUserService.ShopId.Value && s.CompanyId == company.Id && s.IsActive,
                     cancellationToken);
             }
-            shop ??= await _shopRepository.FirstOrDefaultAsync(s => s.CompanyId == company.Id && s.IsActive, cancellationToken)
-                ?? await _shopRepository.Query().FirstOrDefaultAsync(cancellationToken);
+            shop ??= await _shopRepository.FirstOrDefaultAsync(s => s.CompanyId == company.Id && s.IsActive && s.IsDefault, cancellationToken)
+                ?? await _shopRepository.FirstOrDefaultAsync(s => s.CompanyId == company.Id && s.IsActive, cancellationToken);
             if (shop == null)
             {
                 return ApiResponse<InvoiceDto>.FailureResult("Shop setup is required before creating invoices.");
@@ -105,11 +120,17 @@ public class BillingService : IBillingService
             long cashierId = _currentUserService.UserId ?? 1;
             var deviceId = !string.IsNullOrWhiteSpace(dto.DeviceId) ? dto.DeviceId.Trim() : "POS-TERMINAL-01";
 
-            // Verify customer if provided
+            // Verify customer belongs to the authenticated tenant if provided
             Customer? customer = null;
             if (dto.CustomerId.HasValue && dto.CustomerId.Value > 0)
             {
-                customer = await _customerRepository.GetByIdAsync(dto.CustomerId.Value, cancellationToken);
+                customer = await _customerRepository.FirstOrDefaultAsync(
+                    c => c.Id == dto.CustomerId.Value && c.CompanyId == company.Id && c.IsActive,
+                    cancellationToken);
+                if (customer == null)
+                {
+                    return ApiResponse<InvoiceDto>.FailureResult("Selected customer was not found for this shop.");
+                }
             }
 
             // Fetch products and validate availability

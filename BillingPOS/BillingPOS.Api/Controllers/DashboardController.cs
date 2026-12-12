@@ -38,6 +38,7 @@ public class DashboardController : BaseApiController
     }
 
     [HttpGet("cashier")]
+    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Cashier}")]
     [ProducesResponseType(typeof(ApiResponse<CashierDashboardDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetCashierDashboard([FromQuery] long? cashierId, [FromQuery] DateTime? date, CancellationToken cancellationToken)
     {
@@ -46,6 +47,7 @@ public class DashboardController : BaseApiController
     }
 
     [HttpGet("sales-summary")]
+    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Cashier}")]
     [ProducesResponseType(typeof(ApiResponse<SalesSummaryDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetSalesSummary([FromQuery] string period = "today", CancellationToken cancellationToken = default)
     {
@@ -54,6 +56,7 @@ public class DashboardController : BaseApiController
     }
 
     [HttpGet("payment-summary")]
+    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Cashier}")]
     [ProducesResponseType(typeof(ApiResponse<PaymentSummaryDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetPaymentSummary([FromQuery] string period = "today", CancellationToken cancellationToken = default)
     {
@@ -62,6 +65,7 @@ public class DashboardController : BaseApiController
     }
 
     [HttpGet("recent-transactions")]
+    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Cashier}")]
     [ProducesResponseType(typeof(ApiResponse<List<RecentTransactionDto>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetRecentTransactions([FromQuery] int limit = 10, [FromQuery] long? cashierId = null, CancellationToken cancellationToken = default)
     {

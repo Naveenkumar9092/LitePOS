@@ -4,6 +4,7 @@ import "package:flutter/foundation.dart";
 import "package:flutter/services.dart";
 import "../models/discovered_printer_model.dart";
 import "../models/printer_model.dart";
+import "web_hardware_printer.dart";
 
 /// Hybrid thermal printer driver service for PulsePOS / LitePOS.
 /// Uses native Android Bluetooth RFCOMM SPP / USB Host chunk writing on Android,
@@ -90,9 +91,13 @@ class PrinterDriverService {
     return discovered;
   }
 
-  /// Scans for paired/registered Bluetooth printers using native Android RFCOMM or fallback profiles.
+  /// Scans for paired/registered Bluetooth printers (Android RFCOMM or Chrome Web Serial COM ports).
   static Future<List<DiscoveredPrinterModel>> scanBluetoothPrinters() async {
-    if (!kIsWeb && Platform.isAndroid) {
+    if (kIsWeb) {
+      return scanWebSerialPrinters(promptUser: true);
+    }
+
+    if (Platform.isAndroid) {
       try {
         final List<dynamic>? devices = await _channel.invokeListMethod<dynamic>("scanBluetooth");
         if (devices != null && devices.isNotEmpty) {
@@ -128,9 +133,13 @@ class PrinterDriverService {
     ];
   }
 
-  /// Scans for connected USB thermal printers using native Android USB Host or fallback endpoints.
+  /// Scans for connected USB thermal printers (Android USB Host or Chrome WebUSB).
   static Future<List<DiscoveredPrinterModel>> scanUsbPrinters() async {
-    if (!kIsWeb && Platform.isAndroid) {
+    if (kIsWeb) {
+      return scanWebUsbPrinters(promptUser: true);
+    }
+
+    if (Platform.isAndroid) {
       try {
         final List<dynamic>? devices = await _channel.invokeListMethod<dynamic>("scanUsb");
         if (devices != null && devices.isNotEmpty) {
@@ -195,18 +204,21 @@ class PrinterDriverService {
     }
   }
 
-  /// Native Android RFCOMM SPP Bluetooth printer handler with retry & chunking.
+  /// Native Android RFCOMM SPP or Chrome Web Serial (COM13) Bluetooth printer handler.
   static Future<bool> _printBluetooth(String macAddress, Uint8List data) async {
     if (macAddress.trim().isEmpty) {
       throw Exception("Bluetooth MAC address is empty.");
     }
-    if (!kIsWeb && Platform.isAndroid) {
+    if (kIsWeb) {
+      return printWebSerial(data, address: macAddress);
+    }
+    if (Platform.isAndroid) {
       try {
         final bool? success = await _channel.invokeMethod<bool>("printBluetooth", {
           "address": macAddress,
           "bytes": data,
         });
-        return success ?? true;
+        return success ?? false;
       } catch (e) {
         debugPrint("Native Android Bluetooth print error: $e");
         rethrow;
@@ -216,18 +228,21 @@ class PrinterDriverService {
     return true;
   }
 
-  /// Native Android USB Host printer handler.
+  /// Native Android USB Host or Chrome WebUSB printer handler.
   static Future<bool> _printUsb(String deviceId, Uint8List data) async {
     if (deviceId.trim().isEmpty) {
       throw Exception("USB Device identifier is empty.");
     }
-    if (!kIsWeb && Platform.isAndroid) {
+    if (kIsWeb) {
+      return printWebUsb(data, address: deviceId);
+    }
+    if (Platform.isAndroid) {
       try {
         final bool? success = await _channel.invokeMethod<bool>("printUsb", {
           "deviceId": deviceId,
           "bytes": data,
         });
-        return success ?? true;
+        return success ?? false;
       } catch (e) {
         debugPrint("Native Android USB print error: $e");
         rethrow;
@@ -260,5 +275,113 @@ class PrinterDriverService {
       }
     } catch (_) {}
     return false;
+  }
+
+  /// Strict physical connection probe for Admin Test Connection UI.
+  static Future<({bool connected, String message})> probeConnection(
+      PrinterConfigurationModel config) async {
+    try {
+      switch (config.connectionType) {
+        case PrinterConnectionType.network:
+          if (kIsWeb) {
+            return (
+              connected: false,
+              message: "Direct TCP/LAN socket printing is unavailable inside Chrome Web. Use USB/Serial or Android App.",
+            );
+          }
+          final host = config.ipAddress?.trim() ?? "";
+          if (host.isEmpty) {
+            return (connected: false, message: "LAN IP address is missing.");
+          }
+          final socket = await Socket.connect(
+            host,
+            config.port,
+            timeout: const Duration(seconds: 3),
+          );
+          socket.destroy();
+          return (
+            connected: true,
+            message: "LAN Printer '${config.printerName}' reachable at $host:${config.port}.",
+          );
+
+        case PrinterConnectionType.bluetooth:
+          final mac = config.bluetoothMacAddress?.trim() ?? "";
+          if (mac.isEmpty) {
+            return (connected: false, message: "Bluetooth MAC address is empty.");
+          }
+          if (kIsWeb) {
+            final hasSerial = await hasGrantedWebSerialPort();
+            return hasSerial
+                ? (
+                    connected: true,
+                    message: "Chrome Web Serial port granted for Bluetooth COM bridge ($mac).",
+                  )
+                : (
+                    connected: false,
+                    message: "No Web Serial port selected yet. Click Test Print or Connect COM Port to pair in Chrome.",
+                  );
+          }
+          if (Platform.isAndroid) {
+            final paired = await scanPrinters(PrinterConnectionType.bluetooth);
+            final found = paired.any((d) =>
+                d.address.toUpperCase() == mac.toUpperCase() ||
+                d.name.toLowerCase() == config.printerName.toLowerCase());
+            return found
+                ? (
+                    connected: true,
+                    message: "Bluetooth printer '$mac' is paired and ready on Android.",
+                  )
+                : (
+                    connected: false,
+                    message: "Bluetooth device '$mac' not found in paired Android devices.",
+                  );
+          }
+          return (
+            connected: false,
+            message: "Direct Bluetooth printing requires Android or Chrome Web Serial bridge.",
+          );
+
+        case PrinterConnectionType.usb:
+          final usb = config.usbDeviceName?.trim() ?? "";
+          if (usb.isEmpty) {
+            return (connected: false, message: "USB device identifier is empty.");
+          }
+          if (kIsWeb) {
+            final hasUsb = await hasGrantedWebUsbDevice();
+            final hasSerial = await hasGrantedWebSerialPort();
+            return (hasUsb || hasSerial)
+                ? (connected: true, message: "USB / Web Serial printer connection authorized in Chrome.")
+                : (
+                    connected: false,
+                    message: "Authorize WebUSB / Serial port in Chrome when starting Test Print.",
+                  );
+          }
+          if (Platform.isAndroid) {
+            final usbList = await scanPrinters(PrinterConnectionType.usb);
+            final found = usbList.any((d) => d.address == usb || d.name == usb);
+            return found
+                ? (connected: true, message: "USB printer '$usb' detected on Android OTG.")
+                : (connected: false, message: "USB printer '$usb' is not currently attached.");
+          }
+          return (
+            connected: false,
+            message: "Direct USB ESC/POS requires Android USB Host or Chrome WebUSB/Serial.",
+          );
+      }
+    } catch (e) {
+      return (connected: false, message: "Connection check failed: $e");
+    }
+  }
+
+  /// Strict physical test/sample print that refuses to report false success when hardware integration cannot confirm delivery.
+  static Future<bool> verifyHardwarePrint(PrinterConfigurationModel config, Uint8List bytes) async {
+    if (!kIsWeb &&
+        !Platform.isAndroid &&
+        config.connectionType != PrinterConnectionType.network) {
+      throw UnsupportedError(
+        "Direct ${config.connectionType.name.toUpperCase()} ESC/POS transmission is only confirmed on Android or Chrome Web Serial/USB. Use LAN/Network or Chrome.",
+      );
+    }
+    return printRawBytes(config, bytes);
   }
 }

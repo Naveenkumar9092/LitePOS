@@ -10,6 +10,7 @@ import "package:printing/printing.dart";
 import "package:file_picker/file_picker.dart";
 import "package:billing_pos_app/core/utilities/date_formatter.dart";
 import "package:billing_pos_app/features/billing/models/billing_invoice_model.dart";
+import "package:billing_pos_app/features/hardware/models/receipt_design_model.dart";
 import "package:billing_pos_app/features/orders/models/order_model.dart";
 import "package:billing_pos_app/features/reports/presentation/report_state.dart";
 import "package:billing_pos_app/shared/widgets/app_toast.dart";
@@ -454,6 +455,7 @@ class SoftcopyService {
   Future<Uint8List> generateThermalReceiptPdf(
     BillingInvoiceModel invoice, {
     bool is58mm = false,
+    ReceiptDesignModel design = const ReceiptDesignModel(),
     String? shopAddress,
     String? contactPhone,
     String? gstin,
@@ -467,6 +469,9 @@ class SoftcopyService {
     );
 
     final rollFormat = is58mm ? PdfPageFormat.roll57 : PdfPageFormat.roll80;
+    final double changeAmount = invoice.paidAmount > invoice.grandTotal + 0.009
+        ? invoice.paidAmount - invoice.grandTotal
+        : 0.0;
 
     final rawCustomer = invoice.customerName?.trim() ?? "";
     final isCustomerAvailable = rawCustomer.isNotEmpty &&
@@ -478,6 +483,21 @@ class SoftcopyService {
     final hasTax = invoice.taxAmount > 0;
     final payments = invoice.payments;
     final isSplit = payments.length > 1;
+    final headerCrossAlign = design.headerAlignment == ReceiptAlignment.left
+        ? pw.CrossAxisAlignment.start
+        : (design.headerAlignment == ReceiptAlignment.right
+            ? pw.CrossAxisAlignment.end
+            : pw.CrossAxisAlignment.center);
+    final headerTextAlign = design.headerAlignment == ReceiptAlignment.left
+        ? pw.TextAlign.left
+        : (design.headerAlignment == ReceiptAlignment.right
+            ? pw.TextAlign.right
+            : pw.TextAlign.center);
+    final footerCrossAlign = design.footerAlignment == ReceiptAlignment.left
+        ? pw.CrossAxisAlignment.start
+        : (design.footerAlignment == ReceiptAlignment.right
+            ? pw.CrossAxisAlignment.end
+            : pw.CrossAxisAlignment.center);
 
     pdf.addPage(
       pw.Page(
@@ -488,22 +508,33 @@ class SoftcopyService {
             crossAxisAlignment: pw.CrossAxisAlignment.center,
             children: [
               // 1. Header: ListPos Logo & Shop Information
-              pw.Text(
-                "LISTPOS",
-                style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, letterSpacing: 1.5),
+              pw.SizedBox(
+                width: double.infinity,
+                child: pw.Column(
+                  crossAxisAlignment: headerCrossAlign,
+                  children: [
+                    if (design.showListPosLogo) ...[
+                      pw.Text(
+                        "LISTPOS",
+                        style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, letterSpacing: 1.5),
+                      ),
+                      pw.SizedBox(height: 1),
+                    ],
+                    if (design.showShopName)
+                      pw.Text(
+                        invoice.shopName.isNotEmpty ? invoice.shopName.toUpperCase() : "LISTPOS RETAIL STORE",
+                        style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold),
+                        textAlign: headerTextAlign,
+                      ),
+                    if (design.showShopAddress && shopAddress != null && shopAddress.isNotEmpty)
+                      pw.Text(shopAddress, style: const pw.TextStyle(fontSize: 7.5), textAlign: headerTextAlign),
+                    if (design.showPhoneNumber && contactPhone != null && contactPhone.isNotEmpty)
+                      pw.Text("Phone: $contactPhone", style: const pw.TextStyle(fontSize: 7.5)),
+                    if (design.showGstin && gstin != null && gstin.isNotEmpty)
+                      pw.Text("GSTIN: $gstin", style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
+                  ],
+                ),
               ),
-              pw.SizedBox(height: 1),
-              pw.Text(
-                invoice.shopName.isNotEmpty ? invoice.shopName.toUpperCase() : "LISTPOS RETAIL STORE",
-                style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold),
-                textAlign: pw.TextAlign.center,
-              ),
-              if (shopAddress != null && shopAddress.isNotEmpty)
-                pw.Text(shopAddress, style: const pw.TextStyle(fontSize: 7.5), textAlign: pw.TextAlign.center),
-              if (contactPhone != null && contactPhone.isNotEmpty)
-                pw.Text("Phone: $contactPhone", style: const pw.TextStyle(fontSize: 7.5)),
-              if (gstin != null && gstin.isNotEmpty)
-                pw.Text("GSTIN: $gstin", style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
               pw.SizedBox(height: 3),
 
               // TAX INVOICE Box
@@ -523,24 +554,53 @@ class SoftcopyService {
               pw.SizedBox(height: 4),
 
               // 2. Invoice Information (Strict Combined Date & Time)
-              pw.Row(
-                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                children: [
-                  pw.Text("Bill No: ${invoice.invoiceNumber}", style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
-                  pw.Text("Date: $invoiceDateTime", style: const pw.TextStyle(fontSize: 7.5)),
-                ],
-              ),
-              pw.Row(
-                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                children: [
-                  pw.Text("Cashier: ${invoice.cashierName.isNotEmpty ? invoice.cashierName : 'Counter'}", style: const pw.TextStyle(fontSize: 7.5)),
-                  if (invoice.deviceId.isNotEmpty)
-                    pw.Text("POS: ${invoice.deviceId}", style: const pw.TextStyle(fontSize: 7.5)),
-                ],
-              ),
+              if (is58mm) ...[
+                if (design.showBillNumber)
+                  pw.Align(
+                    alignment: pw.Alignment.centerLeft,
+                    child: pw.Text("Bill No: ${invoice.invoiceNumber}", style: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold)),
+                  ),
+                if (design.showDateTime)
+                  pw.Align(
+                    alignment: pw.Alignment.centerLeft,
+                    child: pw.Text("Date: $invoiceDateTime", style: const pw.TextStyle(fontSize: 7.5)),
+                  ),
+                if (design.showCashierName)
+                  pw.Align(
+                    alignment: pw.Alignment.centerLeft,
+                    child: pw.Text("Cashier: ${invoice.cashierName.isNotEmpty ? invoice.cashierName : 'Counter'}", style: const pw.TextStyle(fontSize: 7.5)),
+                  ),
+              ] else ...[
+                if (design.showBillNumber || design.showDateTime)
+                  pw.Row(
+                    mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                    children: [
+                      if (design.showBillNumber)
+                        pw.Text("Bill No: ${invoice.invoiceNumber}", style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold))
+                      else
+                        pw.SizedBox(),
+                      if (design.showDateTime)
+                        pw.Text("Date: $invoiceDateTime", style: const pw.TextStyle(fontSize: 7.5)),
+                    ],
+                  ),
+                if (design.showCashierName || invoice.deviceId.isNotEmpty)
+                  pw.Row(
+                    mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                    children: [
+                      if (design.showCashierName)
+                        pw.Text("Cashier: ${invoice.cashierName.isNotEmpty ? invoice.cashierName : 'Counter'}", style: const pw.TextStyle(fontSize: 7.5))
+                      else
+                        pw.SizedBox(),
+                      if (invoice.deviceId.isNotEmpty)
+                        pw.Text("POS: ${invoice.deviceId}", style: const pw.TextStyle(fontSize: 7.5)),
+                    ],
+                  ),
+              ],
 
               // 3. Customer Information (Strictly Conditional)
-              if (isCustomerAvailable) ...[
+              if (isCustomerAvailable &&
+                  (design.showCustomerName ||
+                      (design.showCustomerMobile && (invoice.customerMobile?.trim().isNotEmpty ?? false)))) ...[
                 pw.SizedBox(height: 2),
                 pw.Container(
                   width: double.infinity,
@@ -551,17 +611,15 @@ class SoftcopyService {
                       bottom: pw.BorderSide(color: PdfColors.grey500, width: 0.5, style: pw.BorderStyle.dashed),
                     ),
                   ),
-                  child: pw.Column(
-                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  child: pw.Row(
+                    mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                     children: [
-                      pw.Row(
-                        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                        children: [
-                          pw.Text("Customer: $rawCustomer", style: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold)),
-                          if (invoice.customerMobile != null && invoice.customerMobile!.trim().isNotEmpty)
-                            pw.Text("Mob: ${invoice.customerMobile!.trim()}", style: const pw.TextStyle(fontSize: 7.5)),
-                        ],
-                      ),
+                      if (design.showCustomerName)
+                        pw.Text("Customer: $rawCustomer", style: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold))
+                      else
+                        pw.SizedBox(),
+                      if (design.showCustomerMobile && invoice.customerMobile != null && invoice.customerMobile!.trim().isNotEmpty)
+                        pw.Text("Mob: ${invoice.customerMobile!.trim()}", style: const pw.TextStyle(fontSize: 7.5)),
                     ],
                   ),
                 ),
@@ -570,131 +628,205 @@ class SoftcopyService {
               pw.SizedBox(height: 3),
               pw.Divider(thickness: 0.8, borderStyle: pw.BorderStyle.dashed),
 
-              // 4. Product Items Table (5 Columns: #, Item, Qty, Rate, Amount)
-              pw.Row(
-                children: [
-                  pw.Expanded(flex: 1, child: pw.Text("#", style: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold))),
-                  pw.Expanded(flex: 5, child: pw.Text("ITEM", style: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold))),
-                  pw.Expanded(flex: 2, child: pw.Text("QTY", style: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold), textAlign: pw.TextAlign.right)),
-                  pw.Expanded(flex: 2, child: pw.Text("RATE", style: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold), textAlign: pw.TextAlign.right)),
-                  pw.Expanded(flex: 2, child: pw.Text("AMOUNT", style: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold), textAlign: pw.TextAlign.right)),
-                ],
-              ),
-              pw.Divider(thickness: 0.5, borderStyle: pw.BorderStyle.dashed),
-
-              // Items Rows
-              ...invoice.items.asMap().entries.map((entry) {
-                final idx = entry.key + 1;
-                final item = entry.value;
-                return pw.Padding(
-                  padding: const pw.EdgeInsets.symmetric(vertical: 1.5),
-                  child: pw.Row(
-                    crossAxisAlignment: pw.CrossAxisAlignment.start,
-                    children: [
-                      pw.Expanded(flex: 1, child: pw.Text("$idx", style: const pw.TextStyle(fontSize: 7))),
-                      pw.Expanded(
-                        flex: 5,
-                        child: pw.Text(
-                          item.productNameSnapshot,
-                          style: const pw.TextStyle(fontSize: 7),
-                          maxLines: 2,
+              // 4. Product Items Table (Adapts cleanly: 58mm Stacked vs 80mm 5-Column)
+              if (is58mm) ...[
+                pw.Row(
+                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                  children: [
+                    pw.Text(design.showItemName ? "ITEM" : "", style: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold)),
+                    pw.Text(design.showQuantity ? "QTY" : "", style: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold)),
+                  ],
+                ),
+                pw.Divider(thickness: 0.5, borderStyle: pw.BorderStyle.dashed),
+                ...invoice.items.asMap().entries.map((entry) {
+                  final idx = entry.key + 1;
+                  final item = entry.value;
+                  final displayName = design.showSerialNumber
+                      ? "$idx. ${item.productNameSnapshot}"
+                      : item.productNameSnapshot;
+                  return pw.Container(
+                    padding: const pw.EdgeInsets.symmetric(vertical: 1.5),
+                    child: pw.Column(
+                      crossAxisAlignment: pw.CrossAxisAlignment.start,
+                      children: [
+                        if (design.showItemName || design.showQuantity)
+                          pw.Row(
+                            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                            crossAxisAlignment: pw.CrossAxisAlignment.start,
+                            children: [
+                              pw.Expanded(
+                                child: pw.Text(
+                                  design.showItemName ? displayName : "#$idx",
+                                  style: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold),
+                                  maxLines: 3,
+                                ),
+                              ),
+                              pw.SizedBox(width: 6),
+                              if (design.showQuantity)
+                                pw.Text("${item.quantity}", style: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold)),
+                            ],
+                          ),
+                        if (design.showRate)
+                          pw.Row(
+                            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                            children: [
+                              pw.Text("Rate:", style: const pw.TextStyle(fontSize: 7)),
+                              pw.Text(_formatCurrency(item.unitPrice), style: const pw.TextStyle(fontSize: 7)),
+                            ],
+                          ),
+                        if (design.showAmount)
+                          pw.Row(
+                            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                            children: [
+                              pw.Text("Amount:", style: pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold)),
+                              pw.Text(_formatCurrency(item.lineTotal), style: pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold)),
+                            ],
+                          ),
+                      ],
+                    ),
+                  );
+                }),
+              ] else ...[
+                pw.Row(
+                  children: [
+                    pw.Expanded(flex: 1, child: pw.Text(design.showSerialNumber ? "#" : "", style: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold))),
+                    pw.Expanded(flex: 5, child: pw.Text(design.showItemName ? "ITEM" : "", style: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold))),
+                    pw.Expanded(flex: 2, child: pw.Text(design.showQuantity ? "QTY" : "", style: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold), textAlign: pw.TextAlign.right)),
+                    pw.Expanded(flex: 2, child: pw.Text(design.showRate ? "RATE" : "", style: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold), textAlign: pw.TextAlign.right)),
+                    pw.Expanded(flex: 2, child: pw.Text(design.showAmount ? "AMOUNT" : "", style: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold), textAlign: pw.TextAlign.right)),
+                  ],
+                ),
+                pw.Divider(thickness: 0.5, borderStyle: pw.BorderStyle.dashed),
+                ...invoice.items.asMap().entries.map((entry) {
+                  final idx = entry.key + 1;
+                  final item = entry.value;
+                  return pw.Padding(
+                    padding: const pw.EdgeInsets.symmetric(vertical: 1.5),
+                    child: pw.Row(
+                      crossAxisAlignment: pw.CrossAxisAlignment.start,
+                      children: [
+                        pw.Expanded(flex: 1, child: pw.Text(design.showSerialNumber ? "$idx" : "", style: const pw.TextStyle(fontSize: 7))),
+                        pw.Expanded(
+                          flex: 5,
+                          child: pw.Text(
+                            design.showItemName ? item.productNameSnapshot : "",
+                            style: const pw.TextStyle(fontSize: 7),
+                            maxLines: 2,
+                          ),
                         ),
-                      ),
-                      pw.Expanded(
-                        flex: 2,
-                        child: pw.Text(
-                          "${item.quantity}",
-                          style: const pw.TextStyle(fontSize: 7),
-                          textAlign: pw.TextAlign.right,
+                        pw.Expanded(
+                          flex: 2,
+                          child: pw.Text(
+                            design.showQuantity ? "${item.quantity}" : "",
+                            style: const pw.TextStyle(fontSize: 7),
+                            textAlign: pw.TextAlign.right,
+                          ),
                         ),
-                      ),
-                      pw.Expanded(
-                        flex: 2,
-                        child: pw.Text(
-                          item.unitPrice.toStringAsFixed(2),
-                          style: const pw.TextStyle(fontSize: 7),
-                          textAlign: pw.TextAlign.right,
+                        pw.Expanded(
+                          flex: 2,
+                          child: pw.Text(
+                            design.showRate ? item.unitPrice.toStringAsFixed(2) : "",
+                            style: const pw.TextStyle(fontSize: 7),
+                            textAlign: pw.TextAlign.right,
+                          ),
                         ),
-                      ),
-                      pw.Expanded(
-                        flex: 2,
-                        child: pw.Text(
-                          item.lineTotal.toStringAsFixed(2),
-                          style: pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold),
-                          textAlign: pw.TextAlign.right,
+                        pw.Expanded(
+                          flex: 2,
+                          child: pw.Text(
+                            design.showAmount ? item.lineTotal.toStringAsFixed(2) : "",
+                            style: pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold),
+                            textAlign: pw.TextAlign.right,
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                );
-              }),
+                      ],
+                    ),
+                  );
+                }),
+              ],
 
               pw.Divider(thickness: 0.8, borderStyle: pw.BorderStyle.dashed),
 
               // 5. Billing Summary
-              _buildCompactTotalRow("Subtotal:", _formatCurrency(invoice.subTotal)),
-              if (invoice.discountAmount > 0)
+              if (design.showSubtotal)
+                _buildCompactTotalRow("Subtotal:", _formatCurrency(invoice.subTotal)),
+              if (design.showDiscount && invoice.discountAmount > 0)
                 _buildCompactTotalRow("Discount:", "-${_formatCurrency(invoice.discountAmount)}"),
-              _buildCompactTotalRow("Taxable Amount:", _formatCurrency(invoice.taxableAmount)),
+              if (design.showTaxableAmount)
+                _buildCompactTotalRow("Taxable Amount:", _formatCurrency(invoice.taxableAmount)),
               if (hasTax) ...[
-                if (isIgst)
-                  _buildCompactTotalRow("IGST:", _formatCurrency(invoice.taxAmount))
-                else ...[
-                  _buildCompactTotalRow("CGST:", _formatCurrency(invoice.taxAmount / 2)),
-                  _buildCompactTotalRow("SGST:", _formatCurrency(invoice.taxAmount / 2)),
+                if (isIgst) ...[
+                  if (design.showIgst)
+                    _buildCompactTotalRow("IGST:", _formatCurrency(invoice.taxAmount)),
+                ] else ...[
+                  if (design.showCgst)
+                    _buildCompactTotalRow("CGST:", _formatCurrency(invoice.taxAmount / 2)),
+                  if (design.showSgst)
+                    _buildCompactTotalRow("SGST:", _formatCurrency(invoice.taxAmount / 2)),
                 ],
               ],
 
               // Highlighted Grand Total
-              pw.Container(
-                margin: const pw.EdgeInsets.symmetric(vertical: 3),
-                padding: const pw.EdgeInsets.symmetric(vertical: 3),
-                decoration: const pw.BoxDecoration(
-                  border: pw.Border(
-                    top: pw.BorderSide(color: PdfColors.black, width: 1.2),
-                    bottom: pw.BorderSide(color: PdfColors.black, width: 1.2),
+              if (design.showGrandTotal)
+                pw.Container(
+                  margin: const pw.EdgeInsets.symmetric(vertical: 3),
+                  padding: const pw.EdgeInsets.symmetric(vertical: 3),
+                  decoration: const pw.BoxDecoration(
+                    border: pw.Border(
+                      top: pw.BorderSide(color: PdfColors.black, width: 1.2),
+                      bottom: pw.BorderSide(color: PdfColors.black, width: 1.2),
+                    ),
+                  ),
+                  child: pw.Row(
+                    mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                    children: [
+                      pw.Text("GRAND TOTAL:", style: pw.TextStyle(fontSize: 10.5, fontWeight: pw.FontWeight.bold)),
+                      pw.Text(_formatCurrency(invoice.grandTotal), style: pw.TextStyle(fontSize: 11.5, fontWeight: pw.FontWeight.bold)),
+                    ],
                   ),
                 ),
-                child: pw.Row(
-                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                  children: [
-                    pw.Text("GRAND TOTAL:", style: pw.TextStyle(fontSize: 10.5, fontWeight: pw.FontWeight.bold)),
-                    pw.Text(_formatCurrency(invoice.grandTotal), style: pw.TextStyle(fontSize: 11.5, fontWeight: pw.FontWeight.bold)),
-                  ],
-                ),
-              ),
 
               // 6. Payment Information
-              if (isSplit) ...[
-                pw.Row(
-                  children: [
-                    pw.Text("Split Payments:", style: pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold)),
-                  ],
-                ),
-                ...payments.map((p) => pw.Row(
-                      mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                      children: [
-                        pw.Text(" - ${p.paymentModeName}", style: const pw.TextStyle(fontSize: 7)),
-                        pw.Text(_formatCurrency(p.amount), style: pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold)),
-                      ],
-                    )),
-              ] else if (payments.isNotEmpty) ...[
+              if (design.showPaymentMode) ...[
+                if (isSplit) ...[
+                  pw.Row(
+                    children: [
+                      pw.Text("Split Payments:", style: pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold)),
+                    ],
+                  ),
+                  ...payments.map((p) => pw.Row(
+                        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                        children: [
+                          pw.Text(" - ${p.paymentModeName}", style: const pw.TextStyle(fontSize: 7)),
+                          pw.Text(_formatCurrency(p.amount), style: pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold)),
+                        ],
+                      )),
+                ] else if (payments.isNotEmpty) ...[
+                  pw.Row(
+                    mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                    children: [
+                      pw.Text("Payment Mode:", style: const pw.TextStyle(fontSize: 7)),
+                      pw.Text(payments.first.paymentModeName.toUpperCase(), style: pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold)),
+                    ],
+                  ),
+                ],
+              ],
+              if (design.showPaidAmount)
                 pw.Row(
                   mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                   children: [
-                    pw.Text("Payment Mode:", style: const pw.TextStyle(fontSize: 7)),
-                    pw.Text(payments.first.paymentModeName.toUpperCase(), style: pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold)),
+                    pw.Text("Paid Amount:", style: const pw.TextStyle(fontSize: 7)),
+                    pw.Text(_formatCurrency(invoice.paidAmount), style: pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold)),
                   ],
                 ),
-              ],
-              pw.Row(
-                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                children: [
-                  pw.Text("Paid Amount:", style: const pw.TextStyle(fontSize: 7)),
-                  pw.Text(_formatCurrency(invoice.paidAmount), style: pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold)),
-                ],
-              ),
-              if (invoice.balanceAmount > 0)
+              if (design.showBalanceOrChange && changeAmount > 0)
+                pw.Row(
+                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                  children: [
+                    pw.Text("Change:", style: const pw.TextStyle(fontSize: 7)),
+                    pw.Text(_formatCurrency(changeAmount), style: pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold)),
+                  ],
+                ),
+              if (design.showBalanceOrChange && invoice.balanceAmount > 0)
                 pw.Row(
                   mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                   children: [
@@ -704,18 +836,20 @@ class SoftcopyService {
                 ),
 
               // 7. Dynamic Barcode Reference
-              pw.SizedBox(height: 6),
-              pw.BarcodeWidget(
-                barcode: pw.Barcode.code128(),
-                data: invoice.invoiceNumber,
-                width: is58mm ? 120 : 160,
-                height: 32,
-                drawText: true,
-                textStyle: const pw.TextStyle(fontSize: 7),
-              ),
+              if (design.showBarcode) ...[
+                pw.SizedBox(height: 6),
+                pw.BarcodeWidget(
+                  barcode: pw.Barcode.code128(),
+                  data: invoice.invoiceNumber,
+                  width: is58mm ? 120 : 160,
+                  height: 32,
+                  drawText: design.showInvoiceNumberBelowBarcode,
+                  textStyle: const pw.TextStyle(fontSize: 7),
+                ),
+              ],
 
               // UPI QR Code (Only if configured and grandTotal > 0)
-              if (upiId != null && upiId.isNotEmpty && invoice.grandTotal > 0) ...[
+              if (design.showUpiQr && upiId != null && upiId.isNotEmpty && invoice.grandTotal > 0) ...[
                 pw.SizedBox(height: 6),
                 pw.BarcodeWidget(
                   barcode: pw.Barcode.qrCode(),
@@ -731,12 +865,30 @@ class SoftcopyService {
               pw.SizedBox(height: 6),
               pw.Divider(thickness: 0.8, borderStyle: pw.BorderStyle.dashed),
               pw.SizedBox(height: 2),
-              pw.Text("Thank You!", style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold)),
-              pw.Text("Visit Again!", style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
-              if (customFooter != null && customFooter.isNotEmpty)
-                pw.Text(customFooter, style: const pw.TextStyle(fontSize: 6.5)),
-              pw.Text("Powered by ListPos", style: const pw.TextStyle(fontSize: 6, color: PdfColors.grey700)),
-              pw.SizedBox(height: 6),
+              pw.SizedBox(
+                width: double.infinity,
+                child: pw.Column(
+                  crossAxisAlignment: footerCrossAlign,
+                  children: [
+                    if (design.showThankYouMessage) ...[
+                      if ((customFooter ?? design.thankYouMessage).trim().isNotEmpty)
+                        ...(customFooter ?? design.thankYouMessage)
+                            .split("\n")
+                            .where((l) => l.trim().isNotEmpty)
+                            .map((line) => pw.Text(
+                                  line.trim(),
+                                  style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold),
+                                ))
+                      else ...[
+                        pw.Text("Thank You!", style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold)),
+                        pw.Text("Visit Again!", style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
+                      ],
+                    ],
+                    pw.Text("Powered by ListPos", style: const pw.TextStyle(fontSize: 6, color: PdfColors.grey700)),
+                  ],
+                ),
+              ),
+              pw.SizedBox(height: 2),
             ],
           );
         },

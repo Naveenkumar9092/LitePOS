@@ -21,6 +21,7 @@ import "billing_state.dart";
 import "cart_state.dart";
 import "package:billing_pos_app/shared/widgets/app_toast.dart";
 import "../../hardware/presentation/hardware_state.dart";
+import "../../hardware/services/web_hardware_printer.dart";
 import "widgets/held_bills_dialog.dart";
 import "widgets/payment_dialog.dart";
 import "widgets/receipt_preview_dialog.dart";
@@ -127,16 +128,56 @@ class _PosBillingScreenState extends ConsumerState<PosBillingScreen> {
         AppToast.showSuccess(context, "Sale completed! Invoice #${invoice.invoiceNumber}");
 
         if (kIsWeb) {
-          // In Web / Chrome mode: Open browser thermal print dialog
-          SoftcopyService.instance.generateThermalReceiptPdf(invoice, is58mm: true).then((pdfBytes) {
-            if (mounted) {
-              SoftcopyService.instance.previewOrPrintPdf(
-                context: context,
-                pdfBytes: pdfBytes,
-                title: "Receipt_${invoice.invoiceNumber}",
-                fileName: "Receipt_${invoice.invoiceNumber}.pdf",
-                pageFormat: PdfPageFormat.roll57,
-              );
+          // On Chrome Web: if COM13 Web Serial port is already granted, print directly to LS!
+          // Otherwise fall back to the browser print spooler / thermal PDF dialog.
+          hasGrantedWebSerialPort().then((hasPort) {
+            if (!mounted) return;
+            if (hasPort) {
+              ref.read(hardwareNotifierProvider.notifier).directPrintInvoice(invoice: invoice).then((printed) {
+                if (mounted) {
+                  if (printed) {
+                    AppToast.showSuccess(context, "Receipt #${invoice.invoiceNumber} printed via Chrome Serial!");
+                  } else {
+                    final err = ref.read(hardwareNotifierProvider).errorMessage;
+                    AppToast.showWarning(context, err ?? "Could not send to COM13. Ensure LS printer is ON.");
+                  }
+                }
+              });
+            } else {
+              final hwState = ref.read(hardwareNotifierProvider);
+              final activePrinter = hwState.defaultPrinter ??
+                  (hwState.printers.isNotEmpty ? hwState.printers.first : null);
+              final is58mm = activePrinter?.is58mm ?? true;
+              final comp = hwState.companyProfile;
+              final addr = [
+                comp?.shop?.addressLine1,
+                comp?.shop?.city,
+                comp?.shop?.pincode,
+              ].where((e) => e != null && e.trim().isNotEmpty).join(", ");
+              final contact = (comp?.shop?.contactNumber.isNotEmpty ?? false)
+                  ? comp!.shop!.contactNumber
+                  : comp?.mobileNumber;
+              SoftcopyService.instance
+                  .generateThermalReceiptPdf(
+                invoice,
+                is58mm: is58mm,
+                design: hwState.receiptDesign,
+                shopAddress: addr.isNotEmpty ? addr : null,
+                contactPhone: contact,
+                gstin: comp?.gstin,
+                customFooter: activePrinter?.footerCustomText,
+              )
+                  .then((pdfBytes) {
+                if (mounted) {
+                  SoftcopyService.instance.previewOrPrintPdf(
+                    context: context,
+                    pdfBytes: pdfBytes,
+                    title: "Receipt_${invoice.invoiceNumber}",
+                    fileName: "Receipt_${invoice.invoiceNumber}.pdf",
+                    pageFormat: is58mm ? PdfPageFormat.roll57 : PdfPageFormat.roll80,
+                  );
+                }
+              });
             }
           });
         } else {
@@ -575,14 +616,16 @@ class _PosBillingScreenState extends ConsumerState<PosBillingScreen> {
                 constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
                 onPressed: _openReprintDialog,
               ),
-              const SizedBox(width: 2),
-              IconButton(
-                icon: const Icon(Icons.print_rounded, size: 22, color: AppColors.primary),
-                tooltip: "Thermal Printer (LS)",
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                onPressed: () => context.push(RouteNames.hardware),
-              ),
+              if (ref.watch(authNotifierProvider).user?.isAdmin == true) ...[
+                const SizedBox(width: 2),
+                IconButton(
+                  icon: const Icon(Icons.print_rounded, size: 22, color: AppColors.primary),
+                  tooltip: "Printer Settings",
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                  onPressed: () => context.push(RouteNames.printerSettings),
+                ),
+              ],
               const SizedBox(width: 2),
               Badge(
                 label: Text(
@@ -793,20 +836,22 @@ class _PosBillingScreenState extends ConsumerState<PosBillingScreen> {
             ),
             const SizedBox(width: 8),
 
-            // Thermal Printer Status & Direct Settings Button
-            OutlinedButton.icon(
-              icon: const Icon(Icons.print_rounded, size: 17, color: AppColors.primary),
-              label: Text("Printer (LS)", style: GoogleFonts.dmSans(fontWeight: FontWeight.bold, fontSize: 12)),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: AppColors.textPrimary,
-                side: const BorderSide(color: Color(0xFFCCE4E9)),
-                backgroundColor: const Color(0xFFF8FAFC),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            if (ref.watch(authNotifierProvider).user?.isAdmin == true) ...[
+              // Thermal Printer Status & Direct Settings Button (Admin-only)
+              OutlinedButton.icon(
+                icon: const Icon(Icons.print_rounded, size: 17, color: AppColors.primary),
+                label: Text("Printer Settings", style: GoogleFonts.dmSans(fontWeight: FontWeight.bold, fontSize: 12)),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.textPrimary,
+                  side: const BorderSide(color: Color(0xFFCCE4E9)),
+                  backgroundColor: const Color(0xFFF8FAFC),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                onPressed: () => context.push(RouteNames.printerSettings),
               ),
-              onPressed: () => context.push(RouteNames.hardware),
-            ),
-            const SizedBox(width: 8),
+              const SizedBox(width: 8),
+            ],
 
             // Reprint Recent Bills Button
             OutlinedButton.icon(

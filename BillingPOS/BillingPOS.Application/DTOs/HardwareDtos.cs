@@ -1,3 +1,4 @@
+using System.Text.Json;
 using BillingPOS.Domain.Enums;
 
 namespace BillingPOS.Application.DTOs;
@@ -20,7 +21,12 @@ public record PrinterConfigurationDto(
     string? HeaderCustomText,
     string? FooterCustomText,
     bool IsDefault,
-    bool IsActive);
+    bool IsActive,
+    string? PrinterModel = null,
+    string FontSize = "normal",
+    int PrintDensity = 2,
+    string PrintAlignment = "center",
+    JsonElement? ReceiptDesign = null);
 
 public record CreatePrinterConfigurationDto(
     string PrinterName,
@@ -38,7 +44,12 @@ public record CreatePrinterConfigurationDto(
     int PrintCopies = 1,
     string? HeaderCustomText = null,
     string? FooterCustomText = null,
-    bool IsDefault = false);
+    bool IsDefault = false,
+    string? PrinterModel = null,
+    string? FontSize = null,
+    int? PrintDensity = null,
+    string? PrintAlignment = null,
+    JsonElement? ReceiptDesign = null);
 
 public record UpdatePrinterConfigurationDto(
     string PrinterName,
@@ -57,7 +68,12 @@ public record UpdatePrinterConfigurationDto(
     string? HeaderCustomText = null,
     string? FooterCustomText = null,
     bool IsDefault = false,
-    bool IsActive = true);
+    bool IsActive = true,
+    string? PrinterModel = null,
+    string? FontSize = null,
+    int? PrintDensity = null,
+    string? PrintAlignment = null,
+    JsonElement? ReceiptDesign = null);
 
 public record TestPrintResultDto(
     string PrinterName,

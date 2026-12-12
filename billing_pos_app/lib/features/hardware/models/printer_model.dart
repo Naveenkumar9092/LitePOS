@@ -1,3 +1,5 @@
+import "receipt_design_model.dart";
+
 enum PrinterConnectionType {
   network,
   usb,
@@ -9,9 +11,16 @@ enum PrinterPaperSize {
   mm58,
 }
 
+enum PrinterFontSize {
+  small,
+  normal,
+  large,
+}
+
 class PrinterConfigurationModel {
   final int id;
   final String printerName;
+  final String? printerModel;
   final PrinterConnectionType connectionType;
   final String? ipAddress;
   final int port;
@@ -19,6 +28,9 @@ class PrinterConfigurationModel {
   final String? bluetoothMacAddress;
   final PrinterPaperSize paperSize;
   final int characterColumns;
+  final PrinterFontSize fontSize;
+  final int printDensity; // 1 = Light, 2 = Normal, 3 = Dark
+  final ReceiptAlignment printAlignment;
   final bool autoCutReceipt;
   final bool openCashDrawer;
   final bool printLogo;
@@ -26,12 +38,14 @@ class PrinterConfigurationModel {
   final int printCopies;
   final String? headerCustomText;
   final String? footerCustomText;
+  final ReceiptDesignModel receiptDesign;
   final bool isDefault;
   final bool isActive;
 
   const PrinterConfigurationModel({
     required this.id,
     required this.printerName,
+    this.printerModel,
     this.connectionType = PrinterConnectionType.network,
     this.ipAddress,
     this.port = 9100,
@@ -39,6 +53,9 @@ class PrinterConfigurationModel {
     this.bluetoothMacAddress,
     this.paperSize = PrinterPaperSize.mm80,
     this.characterColumns = 48,
+    this.fontSize = PrinterFontSize.normal,
+    this.printDensity = 2,
+    this.printAlignment = ReceiptAlignment.center,
     this.autoCutReceipt = true,
     this.openCashDrawer = true,
     this.printLogo = false,
@@ -46,17 +63,43 @@ class PrinterConfigurationModel {
     this.printCopies = 1,
     this.headerCustomText,
     this.footerCustomText,
+    this.receiptDesign = const ReceiptDesignModel(),
     this.isDefault = false,
     this.isActive = true,
   });
 
+  int get effectiveColumns {
+    if (characterColumns > 0) return characterColumns;
+    return paperSize == PrinterPaperSize.mm58 ? 32 : 48;
+  }
+
+  bool get is58mm => paperSize == PrinterPaperSize.mm58 || effectiveColumns <= 36;
+
   factory PrinterConfigurationModel.fromJson(Map<String, dynamic> json) {
     final connVal = (json["connectionType"] as num?)?.toInt() ?? 1;
     final sizeVal = (json["paperSize"] as num?)?.toInt() ?? 1;
+    final parsedPaperSize = sizeVal == 2 ? PrinterPaperSize.mm58 : PrinterPaperSize.mm80;
+    final rawCols = (json["characterColumns"] as num?)?.toInt();
+    final fontStr = (json["fontSize"]?.toString() ?? "normal").toLowerCase();
+    final parsedFontSize = fontStr == "small"
+        ? PrinterFontSize.small
+        : fontStr == "large"
+            ? PrinterFontSize.large
+            : PrinterFontSize.normal;
+
+    final designJson = json["receiptDesign"];
+    final parsedDesign = designJson is Map<String, dynamic>
+        ? ReceiptDesignModel.fromJson(designJson)
+        : ReceiptDesignModel(
+            showShopLogo: json["printLogo"] as bool? ?? true,
+            showUpiQr: json["printQrCode"] as bool? ?? true,
+            thankYouMessage: json["footerCustomText"] as String? ?? "Thank You!\nVisit Again!",
+          );
 
     return PrinterConfigurationModel(
       id: (json["id"] as num?)?.toInt() ?? 0,
       printerName: json["printerName"] as String? ?? "Thermal Printer",
+      printerModel: json["printerModel"] as String?,
       connectionType: connVal == 2
           ? PrinterConnectionType.usb
           : connVal == 3
@@ -66,15 +109,21 @@ class PrinterConfigurationModel {
       port: (json["port"] as num?)?.toInt() ?? 9100,
       usbDeviceName: json["usbDeviceName"] as String?,
       bluetoothMacAddress: json["bluetoothMacAddress"] as String?,
-      paperSize: sizeVal == 2 ? PrinterPaperSize.mm58 : PrinterPaperSize.mm80,
-      characterColumns: (json["characterColumns"] as num?)?.toInt() ?? 48,
+      paperSize: parsedPaperSize,
+      characterColumns: (rawCols != null && rawCols > 0)
+          ? rawCols
+          : (parsedPaperSize == PrinterPaperSize.mm58 ? 32 : 48),
+      fontSize: parsedFontSize,
+      printDensity: ((json["printDensity"] as num?)?.toInt() ?? 2).clamp(1, 3),
+      printAlignment: ReceiptAlignment.fromValue(json["printAlignment"]),
       autoCutReceipt: json["autoCutReceipt"] as bool? ?? true,
       openCashDrawer: json["openCashDrawer"] as bool? ?? true,
-      printLogo: json["printLogo"] as bool? ?? false,
-      printQrCode: json["printQrCode"] as bool? ?? true,
+      printLogo: json["printLogo"] as bool? ?? parsedDesign.showShopLogo,
+      printQrCode: json["printQrCode"] as bool? ?? parsedDesign.showUpiQr,
       printCopies: (json["printCopies"] as num?)?.toInt() ?? 1,
       headerCustomText: json["headerCustomText"] as String?,
       footerCustomText: json["footerCustomText"] as String?,
+      receiptDesign: parsedDesign,
       isDefault: json["isDefault"] as bool? ?? false,
       isActive: json["isActive"] as bool? ?? true,
     );
@@ -83,6 +132,7 @@ class PrinterConfigurationModel {
   Map<String, dynamic> toJson() => {
         "id": id,
         "printerName": printerName,
+        "printerModel": printerModel,
         "connectionType": connectionType == PrinterConnectionType.usb
             ? 2
             : connectionType == PrinterConnectionType.bluetooth
@@ -94,6 +144,9 @@ class PrinterConfigurationModel {
         "bluetoothMacAddress": bluetoothMacAddress,
         "paperSize": paperSize == PrinterPaperSize.mm58 ? 2 : 1,
         "characterColumns": characterColumns,
+        "fontSize": fontSize.name,
+        "printDensity": printDensity,
+        "printAlignment": printAlignment.value,
         "autoCutReceipt": autoCutReceipt,
         "openCashDrawer": openCashDrawer,
         "printLogo": printLogo,
@@ -101,6 +154,7 @@ class PrinterConfigurationModel {
         "printCopies": printCopies,
         "headerCustomText": headerCustomText,
         "footerCustomText": footerCustomText,
+        "receiptDesign": receiptDesign.toJson(),
         "isDefault": isDefault,
         "isActive": isActive,
       };
@@ -108,6 +162,7 @@ class PrinterConfigurationModel {
   PrinterConfigurationModel copyWith({
     int? id,
     String? printerName,
+    String? printerModel,
     PrinterConnectionType? connectionType,
     String? ipAddress,
     int? port,
@@ -115,6 +170,9 @@ class PrinterConfigurationModel {
     String? bluetoothMacAddress,
     PrinterPaperSize? paperSize,
     int? characterColumns,
+    PrinterFontSize? fontSize,
+    int? printDensity,
+    ReceiptAlignment? printAlignment,
     bool? autoCutReceipt,
     bool? openCashDrawer,
     bool? printLogo,
@@ -122,12 +180,14 @@ class PrinterConfigurationModel {
     int? printCopies,
     String? headerCustomText,
     String? footerCustomText,
+    ReceiptDesignModel? receiptDesign,
     bool? isDefault,
     bool? isActive,
   }) {
     return PrinterConfigurationModel(
       id: id ?? this.id,
       printerName: printerName ?? this.printerName,
+      printerModel: printerModel ?? this.printerModel,
       connectionType: connectionType ?? this.connectionType,
       ipAddress: ipAddress ?? this.ipAddress,
       port: port ?? this.port,
@@ -135,6 +195,9 @@ class PrinterConfigurationModel {
       bluetoothMacAddress: bluetoothMacAddress ?? this.bluetoothMacAddress,
       paperSize: paperSize ?? this.paperSize,
       characterColumns: characterColumns ?? this.characterColumns,
+      fontSize: fontSize ?? this.fontSize,
+      printDensity: printDensity ?? this.printDensity,
+      printAlignment: printAlignment ?? this.printAlignment,
       autoCutReceipt: autoCutReceipt ?? this.autoCutReceipt,
       openCashDrawer: openCashDrawer ?? this.openCashDrawer,
       printLogo: printLogo ?? this.printLogo,
@@ -142,6 +205,7 @@ class PrinterConfigurationModel {
       printCopies: printCopies ?? this.printCopies,
       headerCustomText: headerCustomText ?? this.headerCustomText,
       footerCustomText: footerCustomText ?? this.footerCustomText,
+      receiptDesign: receiptDesign ?? this.receiptDesign,
       isDefault: isDefault ?? this.isDefault,
       isActive: isActive ?? this.isActive,
     );

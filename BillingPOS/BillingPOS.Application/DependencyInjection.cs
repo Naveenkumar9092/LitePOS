@@ -32,6 +32,10 @@ public static class DependencyInjection
         services.AddScoped<IReportService, ReportService>();
         services.AddScoped<ISyncService, SyncService>();
         services.AddScoped<IHardwareService, HardwareService>();
+        services.AddScoped<ISubscriptionService, SubscriptionService>();
+        services.AddScoped<ISaasPaymentService, SaasPaymentService>();
+        services.AddScoped<ITenantOnboardingService, TenantOnboardingService>();
+        services.AddScoped<ISAdminSaasService, SAdminSaasService>();
 
         return services;
     }

@@ -56,6 +56,12 @@ public class BillingPOSDbContext : DbContext, IBillingPOSDbContext
     public DbSet<NotificationAuditLog> NotificationAuditLogs => Set<NotificationAuditLog>();
     public DbSet<ShopPreference> ShopPreferences => Set<ShopPreference>();
     public DbSet<PlatformAuditLog> PlatformAuditLogs => Set<PlatformAuditLog>();
+    public DbSet<SubscriptionPlan> SubscriptionPlans => Set<SubscriptionPlan>();
+    public DbSet<TenantSubscription> TenantSubscriptions => Set<TenantSubscription>();
+    public DbSet<SubscriptionInvoice> SubscriptionInvoices => Set<SubscriptionInvoice>();
+    public DbSet<SaaSPaymentTransaction> SaaSPaymentTransactions => Set<SaaSPaymentTransaction>();
+    public DbSet<SaasWebhookEvent> SaasWebhookEvents => Set<SaasWebhookEvent>();
+    public DbSet<SupportAccessGrant> SupportAccessGrants => Set<SupportAccessGrant>();
 
     public string ProviderName => Database.ProviderName ?? "Unknown";
 
@@ -88,10 +94,45 @@ public class BillingPOSDbContext : DbContext, IBillingPOSDbContext
         return base.SaveChangesAsync(cancellationToken);
     }
 
+    private bool ShouldFilterTenant =>
+        _currentUserService != null &&
+        _currentUserService.IsAuthenticated &&
+        !_currentUserService.IsSAdmin;
+
+    private long CurrentTenantIdOrInvalid =>
+        _currentUserService?.TenantId ?? -1L;
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(BillingPOSDbContext).Assembly);
+
+        // Multi-Tenant Row Isolation: Enforce TenantId filtering globally on all tenant-owned DbSets
+        modelBuilder.Entity<Shop>().HasQueryFilter(e => !ShouldFilterTenant || e.CompanyId == CurrentTenantIdOrInvalid);
+        modelBuilder.Entity<Category>().HasQueryFilter(e => !ShouldFilterTenant || e.CompanyId == CurrentTenantIdOrInvalid);
+        modelBuilder.Entity<Product>().HasQueryFilter(e => !ShouldFilterTenant || e.CompanyId == CurrentTenantIdOrInvalid);
+        modelBuilder.Entity<Customer>().HasQueryFilter(e => !ShouldFilterTenant || e.CompanyId == CurrentTenantIdOrInvalid);
+        modelBuilder.Entity<Order>().HasQueryFilter(e => !ShouldFilterTenant || e.CompanyId == CurrentTenantIdOrInvalid);
+        modelBuilder.Entity<OrderDetail>().HasQueryFilter(e => !ShouldFilterTenant || e.Order.CompanyId == CurrentTenantIdOrInvalid);
+        modelBuilder.Entity<Invoice>().HasQueryFilter(e => !ShouldFilterTenant || e.CompanyId == CurrentTenantIdOrInvalid);
+        modelBuilder.Entity<InvoiceItem>().HasQueryFilter(e => !ShouldFilterTenant || e.Invoice.CompanyId == CurrentTenantIdOrInvalid);
+        modelBuilder.Entity<Payment>().HasQueryFilter(e => !ShouldFilterTenant || e.Invoice.CompanyId == CurrentTenantIdOrInvalid);
+        modelBuilder.Entity<Refund>().HasQueryFilter(e => !ShouldFilterTenant || e.CompanyId == CurrentTenantIdOrInvalid);
+        modelBuilder.Entity<CashRegister>().HasQueryFilter(e => !ShouldFilterTenant || e.CompanyId == CurrentTenantIdOrInvalid);
+        modelBuilder.Entity<Tax>().HasQueryFilter(e => !ShouldFilterTenant || e.CompanyId == CurrentTenantIdOrInvalid);
+        modelBuilder.Entity<HsnSac>().HasQueryFilter(e => !ShouldFilterTenant || e.CompanyId == CurrentTenantIdOrInvalid);
+        modelBuilder.Entity<GstConfiguration>().HasQueryFilter(e => !ShouldFilterTenant || e.CompanyId == CurrentTenantIdOrInvalid);
+        modelBuilder.Entity<CreditNote>().HasQueryFilter(e => !ShouldFilterTenant || e.CompanyId == CurrentTenantIdOrInvalid);
+        modelBuilder.Entity<CreditNoteItem>().HasQueryFilter(e => !ShouldFilterTenant || e.CreditNote.CompanyId == CurrentTenantIdOrInvalid);
+        modelBuilder.Entity<PrinterConfiguration>().HasQueryFilter(e => !ShouldFilterTenant || e.CompanyId == CurrentTenantIdOrInvalid);
+        modelBuilder.Entity<ShopPreference>().HasQueryFilter(e => !ShouldFilterTenant || e.CompanyId == CurrentTenantIdOrInvalid);
+        modelBuilder.Entity<NotificationAuditLog>().HasQueryFilter(e => !ShouldFilterTenant || e.CompanyId == CurrentTenantIdOrInvalid);
+        modelBuilder.Entity<SyncAuditLog>().HasQueryFilter(e => !ShouldFilterTenant || e.CompanyId == CurrentTenantIdOrInvalid);
+        modelBuilder.Entity<Device>().HasQueryFilter(e => !ShouldFilterTenant || e.CompanyId == CurrentTenantIdOrInvalid);
+        modelBuilder.Entity<TenantSubscription>().HasQueryFilter(e => !ShouldFilterTenant || e.CompanyId == CurrentTenantIdOrInvalid);
+        modelBuilder.Entity<SubscriptionInvoice>().HasQueryFilter(e => !ShouldFilterTenant || e.CompanyId == CurrentTenantIdOrInvalid);
+        modelBuilder.Entity<SaaSPaymentTransaction>().HasQueryFilter(e => !ShouldFilterTenant || e.CompanyId == CurrentTenantIdOrInvalid);
+        modelBuilder.Entity<SupportAccessGrant>().HasQueryFilter(e => !ShouldFilterTenant || e.CompanyId == CurrentTenantIdOrInvalid);
     }
 }
 

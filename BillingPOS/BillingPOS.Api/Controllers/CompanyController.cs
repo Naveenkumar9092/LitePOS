@@ -47,6 +47,14 @@ public class CompanyController : BaseApiController
         return OkResponse(result, "Company profile retrieved successfully.");
     }
 
+    [HttpGet("export")]
+    [Authorize(Roles = RoleConstants.Admin)]
+    public async Task<IActionResult> ExportTenantData(CancellationToken cancellationToken)
+    {
+        var result = await _companyService.ExportTenantDataAsync(cancellationToken);
+        return OkResponse(result, "Tenant compliance export generated.");
+    }
+
     [HttpPut("profile")]
     [Authorize(Roles = $"{RoleConstants.SAdmin},{RoleConstants.Admin}")]
     public async Task<IActionResult> UpdateProfile([FromBody] UpdateCompanyProfileDto request, CancellationToken cancellationToken)

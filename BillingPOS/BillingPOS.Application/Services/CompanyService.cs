@@ -1,7 +1,9 @@
 using BillingPOS.Application.DTOs;
 using BillingPOS.Application.Exceptions;
 using BillingPOS.Application.Interfaces;
+using BillingPOS.Domain.Constants;
 using BillingPOS.Domain.Entities;
+using BillingPOS.Domain.Enums;
 using BillingPOS.Domain.Interfaces;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
@@ -20,6 +22,10 @@ public class CompanyService : ICompanyService
     private readonly IValidator<UpdateCompanyProfileDto> _profileValidator;
     private readonly IValidator<UpdateShopConfigurationDto> _shopConfigValidator;
     private readonly IMemoryCache? _cache;
+    private readonly IRepository<Invoice>? _invoiceRepository;
+    private readonly IRepository<Customer>? _customerRepository;
+    private readonly IRepository<Product>? _productRepository;
+    private readonly ISubscriptionService? _subscriptionService;
 
     private string GetProfileCacheKey(long companyId) => $"company_profile_{companyId}";
     private string GetShopConfigCacheKey(long companyId, long? shopId) => $"shop_configuration_{companyId}_{shopId ?? 0}";
@@ -31,6 +37,23 @@ public class CompanyService : ICompanyService
         _cache?.Remove(GetProfileCacheKey(cid));
         _cache?.Remove(GetShopConfigCacheKey(cid, sid));
         _cache?.Remove(GetShopConfigCacheKey(cid, null));
+        _cache?.Remove($"tenant_status_{cid}");
+    }
+
+    private async Task<Company?> ResolveTargetCompanyAsync(CancellationToken cancellationToken)
+    {
+        if (_currentUserService.CompanyId.HasValue && _currentUserService.CompanyId.Value > 0)
+        {
+            return await _companyRepository.GetByIdAsync(_currentUserService.CompanyId.Value, cancellationToken);
+        }
+
+        if (!_currentUserService.IsAuthenticated ||
+            string.Equals(_currentUserService.Role, RoleConstants.SAdmin, StringComparison.OrdinalIgnoreCase))
+        {
+            return await _companyRepository.FirstOrDefaultAsync(c => c.IsActive, cancellationToken);
+        }
+
+        throw new UnauthorizedAccessException("Authenticated tenant context is required.");
     }
 
     public CompanyService(
@@ -41,7 +64,11 @@ public class CompanyService : ICompanyService
         IValidator<CompanySetupRequestDto> setupValidator,
         IValidator<UpdateCompanyProfileDto> profileValidator,
         IValidator<UpdateShopConfigurationDto> shopConfigValidator,
-        IMemoryCache? cache = null)
+        IMemoryCache? cache = null,
+        IRepository<Invoice>? invoiceRepository = null,
+        IRepository<Customer>? customerRepository = null,
+        IRepository<Product>? productRepository = null,
+        ISubscriptionService? subscriptionService = null)
     {
         _companyRepository = companyRepository;
         _shopRepository = shopRepository;
@@ -51,6 +78,10 @@ public class CompanyService : ICompanyService
         _profileValidator = profileValidator;
         _shopConfigValidator = shopConfigValidator;
         _cache = cache;
+        _invoiceRepository = invoiceRepository;
+        _customerRepository = customerRepository;
+        _productRepository = productRepository;
+        _subscriptionService = subscriptionService;
     }
 
     public async Task<CompanyProfileDto> SetupCompanyAsync(CompanySetupRequestDto request, CancellationToken cancellationToken = default)
@@ -134,6 +165,8 @@ public class CompanyService : ICompanyService
             ?? throw new NotFoundException($"Company with ID {companyId} was not found.");
 
         company.IsActive = isActive;
+        company.TenantStatus = isActive ? TenantStatus.Active : TenantStatus.Suspended;
+        company.UpdatedAtUtc = DateTime.UtcNow;
         _companyRepository.Update(company);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
         InvalidateCompanyCache(company.Id, null);
@@ -142,7 +175,6 @@ public class CompanyService : ICompanyService
 
     public async Task<CompanyProfileDto> GetCompanyProfileAsync(CancellationToken cancellationToken = default)
     {
-        Company? company = null;
         if (_currentUserService.CompanyId.HasValue && _currentUserService.CompanyId.Value > 0)
         {
             var cid = _currentUserService.CompanyId.Value;
@@ -151,10 +183,9 @@ public class CompanyService : ICompanyService
             {
                 return cachedProfile;
             }
-            company = await _companyRepository.GetByIdAsync(cid, cancellationToken);
         }
 
-        company ??= await _companyRepository.FirstOrDefaultAsync(c => c.IsActive, cancellationToken);
+        var company = await ResolveTargetCompanyAsync(cancellationToken);
         if (company == null)
         {
             throw new NotFoundException("Company profile not found. Please complete company setup first.");
@@ -187,13 +218,7 @@ public class CompanyService : ICompanyService
             throw new ValidationException(validationResult.Errors.Select(e => e.ErrorMessage));
         }
 
-        Company? company = null;
-        if (_currentUserService.CompanyId.HasValue && _currentUserService.CompanyId.Value > 0)
-        {
-            company = await _companyRepository.GetByIdAsync(_currentUserService.CompanyId.Value, cancellationToken);
-        }
-
-        company ??= await _companyRepository.FirstOrDefaultAsync(c => c.IsActive, cancellationToken);
+        var company = await ResolveTargetCompanyAsync(cancellationToken);
         if (company == null)
         {
             throw new NotFoundException("Company profile not found.");
@@ -236,13 +261,7 @@ public class CompanyService : ICompanyService
             }
         }
 
-        Company? company = null;
-        if (_currentUserService.CompanyId.HasValue && _currentUserService.CompanyId.Value > 0)
-        {
-            company = await _companyRepository.GetByIdAsync(_currentUserService.CompanyId.Value, cancellationToken);
-        }
-
-        company ??= await _companyRepository.FirstOrDefaultAsync(c => c.IsActive, cancellationToken);
+        var company = await ResolveTargetCompanyAsync(cancellationToken);
         if (company == null)
         {
             throw new NotFoundException("Company profile not found.");
@@ -278,13 +297,7 @@ public class CompanyService : ICompanyService
             throw new ValidationException(validationResult.Errors.Select(e => e.ErrorMessage));
         }
 
-        Company? company = null;
-        if (_currentUserService.CompanyId.HasValue && _currentUserService.CompanyId.Value > 0)
-        {
-            company = await _companyRepository.GetByIdAsync(_currentUserService.CompanyId.Value, cancellationToken);
-        }
-
-        company ??= await _companyRepository.FirstOrDefaultAsync(c => c.IsActive, cancellationToken);
+        var company = await ResolveTargetCompanyAsync(cancellationToken);
         if (company == null)
         {
             throw new NotFoundException("Company profile not found.");
@@ -326,12 +339,7 @@ public class CompanyService : ICompanyService
 
     public async Task<string> UploadLogoAsync(Stream fileStream, string fileName, string contentType, CancellationToken cancellationToken = default)
     {
-        Company? company = null;
-        if (_currentUserService.CompanyId.HasValue && _currentUserService.CompanyId.Value > 0)
-        {
-            company = await _companyRepository.GetByIdAsync(_currentUserService.CompanyId.Value, cancellationToken);
-        }
-        company ??= await _companyRepository.FirstOrDefaultAsync(c => c.IsActive, cancellationToken);
+        var company = await ResolveTargetCompanyAsync(cancellationToken);
         if (company == null)
         {
             throw new NotFoundException("Company profile not found. Please setup company first.");
@@ -404,6 +412,41 @@ public class CompanyService : ICompanyService
         InvalidateCompanyCache();
 
         return storageKey;
+    }
+
+    public async Task<TenantDataExportDto> ExportTenantDataAsync(CancellationToken cancellationToken = default)
+    {
+        var profile = await GetCompanyProfileAsync(cancellationToken);
+        var cid = profile.CompanyId;
+
+        var invoicesCount = _invoiceRepository != null
+            ? await _invoiceRepository.Query().AsNoTracking().CountAsync(i => i.CompanyId == cid, cancellationToken)
+            : 0;
+        var customersCount = _customerRepository != null
+            ? await _customerRepository.Query().AsNoTracking().CountAsync(c => c.CompanyId == cid && c.IsActive, cancellationToken)
+            : 0;
+        var productsCount = _productRepository != null
+            ? await _productRepository.Query().AsNoTracking().CountAsync(p => p.CompanyId == cid && p.IsActive, cancellationToken)
+            : 0;
+
+        TenantSubscriptionDto? activeSub = null;
+        List<SubscriptionInvoiceDto> subInvoices = new();
+        if (_subscriptionService != null)
+        {
+            var subRes = await _subscriptionService.GetTenantSubscriptionByCompanyIdAsync(cid, cancellationToken);
+            if (subRes.Success) activeSub = subRes.Data;
+            var invRes = await _subscriptionService.GetTenantSubscriptionInvoicesAsync(cid, cancellationToken);
+            if (invRes.Success && invRes.Data != null) subInvoices = invRes.Data;
+        }
+
+        return new TenantDataExportDto(
+            ExportedAtUtc: DateTime.UtcNow,
+            CompanyProfile: profile,
+            ActiveSubscription: activeSub,
+            TotalInvoicesCount: invoicesCount,
+            TotalCustomersCount: customersCount,
+            TotalProductsCount: productsCount,
+            SubscriptionInvoices: subInvoices);
     }
 
     private static CompanyProfileDto MapToProfileDto(Company company, Shop? shop)

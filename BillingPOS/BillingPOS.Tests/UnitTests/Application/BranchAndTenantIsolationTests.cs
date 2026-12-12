@@ -136,7 +136,7 @@ public class BranchAndTenantIsolationTests : IDisposable
     }
 
     [Fact]
-    public async Task Admin_CanCreateAndListMultipleBranches_ForOwnCompanyOnly()
+    public async Task Admin_CannotCreateExtraBranch_AndListsOwnTenantShopsOnly()
     {
         var service = CreateBranchService(RoleConstants.Admin, companyId: 1, shopId: 1);
 
@@ -155,12 +155,11 @@ public class BranchAndTenantIsolationTests : IDisposable
             InvoiceHeader: null,
             InvoiceFooter: null));
 
-        createResult.Success.Should().BeTrue();
-        createResult.Data!.CompanyId.Should().Be(1);
+        createResult.Success.Should().BeFalse();
 
         var listResult = await service.GetBranchesAsync();
         listResult.Success.Should().BeTrue();
-        listResult.Data!.Should().HaveCount(3);
+        listResult.Data!.Should().HaveCount(2);
         listResult.Data.All(b => b.CompanyId == 1).Should().BeTrue();
     }
 

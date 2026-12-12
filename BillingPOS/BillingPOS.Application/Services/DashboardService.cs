@@ -159,10 +159,20 @@ public class DashboardService : IDashboardService
         return ApiResponse<SAdminDashboardDto>.Ok(dto);
     }
 
+    private bool HasInvalidTenantContext =>
+        _currentUserService.IsAuthenticated &&
+        !string.Equals(_currentUserService.Role, RoleConstants.SAdmin, StringComparison.OrdinalIgnoreCase) &&
+        (!_currentUserService.CompanyId.HasValue || _currentUserService.CompanyId.Value <= 0);
+
     public async Task<ApiResponse<AdminDashboardDto>> GetAdminDashboardAsync(
         DateTime? date = null, 
         CancellationToken cancellationToken = default)
     {
+        if (HasInvalidTenantContext)
+        {
+            return ApiResponse<AdminDashboardDto>.Fail("Authenticated tenant context is required.");
+        }
+
         var targetDate = (date ?? _dateTimeService.UtcNow).Date;
         var nextDay = targetDate.AddDays(1);
         long? companyId = _currentUserService.CompanyId;
@@ -201,11 +211,11 @@ public class DashboardService : IDashboardService
             cancellationToken);
 
         var completedOrders = await _orderRepository.CountAsync(
-            o => (!companyId.HasValue || (o.Invoice != null && o.Invoice.CompanyId == companyId.Value)) && o.CreatedAtUtc >= targetDate && o.CreatedAtUtc < nextDay && o.OrderStatus == OrderStatus.Completed, 
+            o => (!companyId.HasValue || o.CompanyId == companyId.Value) && o.CreatedAtUtc >= targetDate && o.CreatedAtUtc < nextDay && o.OrderStatus == OrderStatus.Completed,
             cancellationToken);
 
         var cancelledOrders = await _orderRepository.CountAsync(
-            o => (!companyId.HasValue || (o.Invoice != null && o.Invoice.CompanyId == companyId.Value)) && o.CreatedAtUtc >= targetDate && o.CreatedAtUtc < nextDay && o.OrderStatus == OrderStatus.Cancelled, 
+            o => (!companyId.HasValue || o.CompanyId == companyId.Value) && o.CreatedAtUtc >= targetDate && o.CreatedAtUtc < nextDay && o.OrderStatus == OrderStatus.Cancelled,
             cancellationToken);
 
         // Daily Hourly trend for today (e.g., 09:00 to 22:00 in 2-hour slots)
@@ -305,14 +315,20 @@ public class DashboardService : IDashboardService
         DateTime? date = null, 
         CancellationToken cancellationToken = default)
     {
+        if (HasInvalidTenantContext)
+        {
+            return ApiResponse<CashierDashboardDto>.Fail("Authenticated tenant context is required.");
+        }
+
         var targetCashierId = (_currentUserService.Role == RoleConstants.Cashier && _currentUserService.UserId.HasValue)
             ? _currentUserService.UserId.Value
             : (cashierId ?? _currentUserService.UserId ?? 0);
         var targetDate = (date ?? _dateTimeService.UtcNow).Date;
         var nextDay = targetDate.AddDays(1);
+        var companyId = _currentUserService.CompanyId;
         var shopId = _currentUserService.ShopId;
 
-        var cacheKey = $"cashier_dashboard_{targetCashierId}_{shopId ?? 0}_{targetDate:yyyyMMdd}";
+        var cacheKey = $"cashier_dashboard_{companyId ?? 0}_{targetCashierId}_{shopId ?? 0}_{targetDate:yyyyMMdd}";
         if (_memoryCache != null && _memoryCache.TryGetValue(cacheKey, out CashierDashboardDto? cachedDto) && cachedDto != null)
         {
             return ApiResponse<CashierDashboardDto>.Ok(cachedDto);
@@ -324,6 +340,7 @@ public class DashboardService : IDashboardService
         var cashierInvoicesQuery = _invoiceRepository.Query()
             .AsNoTracking()
             .Where(i => i.CashierId == targetCashierId
+                        && (!companyId.HasValue || i.CompanyId == companyId.Value)
                         && (!shopId.HasValue || i.ShopId == shopId.Value)
                         && i.InvoiceDateUtc >= targetDate
                         && i.InvoiceDateUtc < nextDay
@@ -426,6 +443,11 @@ public class DashboardService : IDashboardService
         string period = "today", 
         CancellationToken cancellationToken = default)
     {
+        if (HasInvalidTenantContext)
+        {
+            return ApiResponse<SalesSummaryDto>.Fail("Authenticated tenant context is required.");
+        }
+
         var now = _dateTimeService.UtcNow;
         DateTime startDate = period.ToLower() switch
         {
@@ -471,6 +493,11 @@ public class DashboardService : IDashboardService
         string period = "today", 
         CancellationToken cancellationToken = default)
     {
+        if (HasInvalidTenantContext)
+        {
+            return ApiResponse<PaymentSummaryDto>.Fail("Authenticated tenant context is required.");
+        }
+
         var now = _dateTimeService.UtcNow;
         DateTime startDate = period.ToLower() switch
         {
@@ -521,6 +548,11 @@ public class DashboardService : IDashboardService
         long? cashierId = null, 
         CancellationToken cancellationToken = default)
     {
+        if (HasInvalidTenantContext)
+        {
+            return ApiResponse<List<RecentTransactionDto>>.Fail("Authenticated tenant context is required.");
+        }
+
         var query = _invoiceRepository.Query()
             .Include(i => i.Customer)
             .Include(i => i.Cashier)

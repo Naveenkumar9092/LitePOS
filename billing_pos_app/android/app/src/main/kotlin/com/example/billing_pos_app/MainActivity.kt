@@ -1,10 +1,14 @@
 package com.example.billing_pos_app
 
 import android.Manifest
+import android.app.PendingIntent
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothSocket
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
@@ -16,6 +20,8 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.OutputStream
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class MainActivity : FlutterActivity() {
     private val CHANNEL = "com.litepos.printer"
@@ -266,14 +272,51 @@ class MainActivity : FlutterActivity() {
     private fun scanUsbDevices(): List<Map<String, String>> {
         val list = mutableListOf<Map<String, String>>()
         val usbManager = getSystemService(Context.USB_SERVICE) as? UsbManager ?: return list
-        for (device in usbManager.deviceList.values) {
+        val sortedDevices = usbManager.deviceList.values.sortedByDescending { dev ->
+            (0 until dev.interfaceCount).any { dev.getInterface(it).interfaceClass == UsbConstants.USB_CLASS_PRINTER }
+        }
+        for (device in sortedDevices) {
             val name = try { device.productName ?: "USB Thermal Printer" } catch (_: Exception) { "USB Thermal Printer" }
+            val isPrinterClass = (0 until device.interfaceCount).any {
+                device.getInterface(it).interfaceClass == UsbConstants.USB_CLASS_PRINTER
+            }
+            val label = if (isPrinterClass) "$name (Printer)" else name
             list.add(mapOf(
-                "name" to "$name (VID:${device.vendorId} PID:${device.productId})",
+                "name" to "$label (VID:${device.vendorId} PID:${device.productId})",
                 "address" to device.deviceId.toString()
             ))
         }
         return list
+    }
+
+    private fun ensureUsbPermission(usbManager: UsbManager, device: UsbDevice): Boolean {
+        if (usbManager.hasPermission(device)) return true
+        val action = "com.example.billing_pos_app.USB_PERMISSION"
+        val latch = CountDownLatch(1)
+        var granted = false
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action == action) {
+                    granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+                    latch.countDown()
+                }
+            }
+        }
+        val filter = IntentFilter(action)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(receiver, filter)
+        }
+        try {
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+            val pendingIntent = PendingIntent.getBroadcast(this, 0, Intent(action), flags)
+            usbManager.requestPermission(device, pendingIntent)
+            latch.await(15, TimeUnit.SECONDS)
+        } finally {
+            try { unregisterReceiver(receiver) } catch (_: Exception) {}
+        }
+        return granted || usbManager.hasPermission(device)
     }
 
     private fun printUsbBytes(deviceIdStr: String?, data: ByteArray): Boolean {
@@ -283,9 +326,18 @@ class MainActivity : FlutterActivity() {
 
         val targetDevice: UsbDevice = if (!deviceIdStr.isNullOrEmpty()) {
             deviceList.values.firstOrNull { it.deviceId.toString() == deviceIdStr }
+                ?: deviceList.values.firstOrNull { dev ->
+                    (0 until dev.interfaceCount).any { dev.getInterface(it).interfaceClass == UsbConstants.USB_CLASS_PRINTER }
+                }
                 ?: deviceList.values.first()
         } else {
-            deviceList.values.first()
+            deviceList.values.firstOrNull { dev ->
+                (0 until dev.interfaceCount).any { dev.getInterface(it).interfaceClass == UsbConstants.USB_CLASS_PRINTER }
+            } ?: deviceList.values.first()
+        }
+
+        if (!ensureUsbPermission(usbManager, targetDevice)) {
+            throw Exception("USB permission denied. Please allow USB access in the Android popup and retry.")
         }
 
         val connection = usbManager.openDevice(targetDevice) ?: throw Exception("Could not open USB device. Ensure USB permission is granted.")
