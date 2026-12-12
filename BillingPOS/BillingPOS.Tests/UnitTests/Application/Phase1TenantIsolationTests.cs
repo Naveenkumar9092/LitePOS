@@ -315,7 +315,7 @@ public class Phase1TenantIsolationTests : IDisposable
                     PaidAmount: 100m,
                     BalanceAmount: 0m,
                     PaymentStatus: PaymentStatus.Paid,
-                    InvoiceStatus: InvoiceStatus.Completed,
+                    InvoiceStatus: InvoiceStatus.Active,
                     Items: new List<SyncInvoiceItemPushDto>(),
                     Payments: new List<SyncPaymentPushDto>())
             });
