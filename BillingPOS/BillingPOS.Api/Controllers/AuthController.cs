@@ -97,5 +97,58 @@ public class AuthController : BaseApiController
         var result = await _authService.ForgotPasswordAsync(request, cancellationToken);
         return Ok(result);
     }
+
+    [AllowAnonymous]
+    [HttpPost("check-email")]
+    [EnableRateLimiting(RateLimiterConfiguration.GeneralPolicy)]
+    [ProducesResponseType(typeof(ApiResponse<CheckEmailResponseDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> CheckEmail([FromBody] CheckEmailRequestDto request, CancellationToken cancellationToken)
+    {
+        var result = await _authService.CheckEmailAsync(request, cancellationToken);
+        return result.Success ? Ok(result) : BadRequest(result);
+    }
+
+    [AllowAnonymous]
+    [HttpPost("verify-email-otp")]
+    [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> VerifyEmailOtp([FromBody] VerifyEmailOtpRequestDto request, CancellationToken cancellationToken)
+    {
+        var result = await _authService.VerifyEmailOtpAsync(request, cancellationToken);
+        return result.Success ? Ok(result) : BadRequest(result);
+    }
+
+    [AllowAnonymous]
+    [HttpPost("quick-signup")]
+    [ProducesResponseType(typeof(ApiResponse<LoginResponseDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> QuickSignup([FromBody] QuickSignupRequestDto request, CancellationToken cancellationToken)
+    {
+        var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString();
+        var userAgent = Request.Headers.UserAgent.ToString();
+        var result = await _authService.QuickSignupAsync(request, ipAddress, userAgent, cancellationToken);
+        return result.Success ? Ok(result) : BadRequest(result);
+    }
+
+    [AllowAnonymous]
+    [HttpPost("forgot-password/send-otp")]
+    [ProducesResponseType(typeof(ApiResponse<ForgotPasswordOtpResultDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> SendForgotPasswordOtp([FromBody] ForgotPasswordOtpRequestDto request, CancellationToken cancellationToken)
+    {
+        var result = await _authService.SendForgotPasswordOtpAsync(request, cancellationToken);
+        return result.Success ? Ok(result) : BadRequest(result);
+    }
+
+    [AllowAnonymous]
+    [HttpPost("forgot-password/reset")]
+    [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> ResetPasswordWithOtp([FromBody] ResetPasswordWithOtpDto request, CancellationToken cancellationToken)
+    {
+        var result = await _authService.ResetPasswordWithOtpAsync(request, cancellationToken);
+        return result.Success ? Ok(result) : BadRequest(result);
+    }
 }
 

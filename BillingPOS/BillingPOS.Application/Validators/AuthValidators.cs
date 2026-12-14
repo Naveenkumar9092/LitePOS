@@ -8,8 +8,8 @@ public class LoginRequestValidator : AbstractValidator<LoginRequestDto>
     public LoginRequestValidator()
     {
         RuleFor(x => x.Username)
-            .NotEmpty().WithMessage("Username or mobile number is required.")
-            .MaximumLength(100).WithMessage("Username cannot exceed 100 characters.");
+            .NotEmpty().WithMessage("Username, email, or mobile number is required.")
+            .MaximumLength(150).WithMessage("Username cannot exceed 150 characters.");
 
         RuleFor(x => x.Password)
             .NotEmpty().WithMessage("Password is required.");

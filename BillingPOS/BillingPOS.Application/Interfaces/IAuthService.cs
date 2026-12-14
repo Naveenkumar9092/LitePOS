@@ -27,5 +27,27 @@ public interface IAuthService
     Task<ApiResponse<bool>> ForgotPasswordAsync(
         ForgotPasswordDto request, 
         CancellationToken cancellationToken = default);
+
+    Task<ApiResponse<CheckEmailResponseDto>> CheckEmailAsync(
+        CheckEmailRequestDto request,
+        CancellationToken cancellationToken = default);
+
+    Task<ApiResponse<bool>> VerifyEmailOtpAsync(
+        VerifyEmailOtpRequestDto request,
+        CancellationToken cancellationToken = default);
+
+    Task<ApiResponse<LoginResponseDto>> QuickSignupAsync(
+        QuickSignupRequestDto request,
+        string? ipAddress = null,
+        string? userAgent = null,
+        CancellationToken cancellationToken = default);
+
+    Task<ApiResponse<ForgotPasswordOtpResultDto>> SendForgotPasswordOtpAsync(
+        ForgotPasswordOtpRequestDto request,
+        CancellationToken cancellationToken = default);
+
+    Task<ApiResponse<bool>> ResetPasswordWithOtpAsync(
+        ResetPasswordWithOtpDto request,
+        CancellationToken cancellationToken = default);
 }
 
