@@ -34,3 +34,9 @@ windows/flutter/ephemeral/
 .neon
 node_modules/
 .env.local
+
+# Local build/reference artifacts & nested landing repo
+*.apk
+**/.gradle/
+printer_code_extracted/
+peakylandingpage/
