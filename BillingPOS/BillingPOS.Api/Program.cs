@@ -92,6 +92,8 @@ builder.Services.AddCors(options =>
             {
                 if (uri.IsLoopback ||
                     string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(uri.Host, "peakybiller.com", StringComparison.OrdinalIgnoreCase) ||
+                    uri.Host.EndsWith(".peakybiller.com", StringComparison.OrdinalIgnoreCase) ||
                     uri.Host.EndsWith(".onrender.com", StringComparison.OrdinalIgnoreCase))
                 {
                     return true;
